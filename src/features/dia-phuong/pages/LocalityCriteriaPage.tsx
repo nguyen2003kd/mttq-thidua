@@ -539,15 +539,15 @@ export default function LocalityCriteriaPage() {
   // hiển thị ĐỒNG THỜI cả yêu cầu chỉnh sửa lẫn tiêu chí bổ sung, bất kể yêu cầu nào gần nhất.
   const pendingRevisionCriteriaIds = useMemo(() => new Set(
     (submissionDetailQuery.data?.results ?? [])
-      .filter((result) => result.reviewStatus === 'RequiresRevision' && !supplementaryCriteriaIds.has(result.criteriaId))
+      .filter((result) => isRevisionStage && result.reviewStatus === 'RequiresRevision' && !supplementaryCriteriaIds.has(result.criteriaId))
       .map((result) => result.criteriaId),
-  ), [submissionDetailQuery.data, supplementaryCriteriaIds]);
+  ), [submissionDetailQuery.data, supplementaryCriteriaIds, isRevisionStage]);
 
   const pendingSupplementaryCriteriaIds = useMemo(() => new Set(
     (submissionDetailQuery.data?.results ?? [])
-      .filter((result) => result.reviewStatus === 'RequiresRevision' && supplementaryCriteriaIds.has(result.criteriaId))
+      .filter((result) => isRevisionStage && result.reviewStatus === 'RequiresRevision' && supplementaryCriteriaIds.has(result.criteriaId))
       .map((result) => result.criteriaId),
-  ), [submissionDetailQuery.data, supplementaryCriteriaIds]);
+  ), [submissionDetailQuery.data, supplementaryCriteriaIds, isRevisionStage]);
 
   // Khi hồ sơ ở RequiresRevision: cho sửa mọi tiêu chí đang RequiresRevision — gồm cả yêu cầu
   // chỉnh sửa lẫn tiêu chí bổ sung. Tiêu chí đã nộp lại (Pending/Accepted) vẫn khóa.
@@ -561,26 +561,28 @@ export default function LocalityCriteriaPage() {
 
   const specialistRevisionReasons = useMemo(() => {
     const map = new Map<string, string>();
-    if (!specialistRevisionReason) return map;
+    // Chỉ hiển thị yêu cầu chỉnh sửa khi hồ sơ đang ở lượt địa phương xử lý —
+    // yêu cầu trả về SCORER/REVIEWER (ScorerRevisionRequested...) không phải việc của địa phương.
+    if (!specialistRevisionReason || !isRevisionStage) return map;
     if (specialistRevisionCriteriaIds) {
       specialistRevisionCriteriaIds.forEach((criteriaId) => map.set(criteriaId, specialistRevisionReason));
       return map;
     }
     detailCriteria.forEach((criterion) => map.set(criterion.id, specialistRevisionReason));
     return map;
-  }, [specialistRevisionReason, specialistRevisionCriteriaIds, detailCriteria]);
+  }, [specialistRevisionReason, specialistRevisionCriteriaIds, detailCriteria, isRevisionStage]);
 
   const specialistRevisionFiles = useMemo(() => {
     const map = new Map<string, SpecialistRevisionFile[]>();
     const files = latestRevisionRequest?.files ?? [];
-    if (files.length === 0) return map;
+    if (files.length === 0 || !isRevisionStage) return map;
     if (specialistRevisionCriteriaIds) {
       specialistRevisionCriteriaIds.forEach((criteriaId) => map.set(criteriaId, files));
     } else {
       detailCriteria.forEach((criterion) => map.set(criterion.id, files));
     }
     return map;
-  }, [latestRevisionRequest, specialistRevisionCriteriaIds, detailCriteria]);
+  }, [latestRevisionRequest, specialistRevisionCriteriaIds, detailCriteria, isRevisionStage]);
 
   // File đính kèm khi Chuyên viên thêm tiêu chí bổ sung (category = supplementary, gắn trên SubmissionResult).
   const supplementaryFiles = useMemo(() => {
