@@ -106,6 +106,7 @@ interface SpecialistCriteriaItem {
   explanation: string;
   officialScore: number | null;
   officialBonusScore: number | null;
+  rawOfficialBonusScore: number | null;
   scoreReason: string;
   isAddedBySpecialist?: boolean;
   isDisabled?: boolean;
@@ -145,8 +146,9 @@ function toSpecialistCriteriaGroup(group: CriteriaGroupApi, submission: Submissi
         // Giới hạn điểm thưởng theo kỳ: hồ sơ đã chấm dùng snapshot, hồ sơ mới dùng cấu hình của kỳ.
         maxProposedBonusScore: criterion.type === 'Supplementary' ? 0 : (result?.snapshotMaxBonusPoint ?? group.maxBonusPointPerCriteria),
         explanation: result?.explanation ?? '',
-        officialScore: result?.officialPoint ?? null,
-        officialBonusScore: result?.officialBonusPoint ?? null,
+        officialScore: result?.officialPoint ?? result?.point ?? null,
+        officialBonusScore: result?.officialBonusPoint ?? result?.bonusPoint ?? null,
+        rawOfficialBonusScore: result?.officialBonusPoint ?? null,
         scoreReason: result?.officialReason ?? '',
         isAddedBySpecialist: criterion.type === 'Supplementary',
         isDisabled: criterion.status === 'Deleted' || result?.criteriaStatus === 'Deleted',
@@ -1460,7 +1462,7 @@ function ScoreEditDialog({
 
   if (!item) return null;
 
-  const currentBonus = item.officialBonusScore ?? item.proposedBonusScore;
+  const currentBonus = item.rawOfficialBonusScore ?? 0;
   const maxBonusScore = periodBonusUsed != null && periodBonusLimit != null
     ? Math.min(item.maxProposedBonusScore, Math.max(0, periodBonusLimit - (periodBonusUsed - currentBonus)))
     : item.maxProposedBonusScore;
@@ -1859,8 +1861,9 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         // Giới hạn điểm thưởng theo kỳ: hồ sơ đã chấm dùng snapshot, hồ sơ mới dùng cấu hình của kỳ.
         maxProposedBonusScore: c.type === 'Supplementary' ? 0 : (result?.snapshotMaxBonusPoint ?? group.maxBonusPointPerCriteria),
         explanation: result?.explanation ?? '',
-        officialScore: result?.officialPoint ?? null,
-        officialBonusScore: result?.officialBonusPoint ?? null,
+        officialScore: result?.officialPoint ?? result?.point ?? null,
+        officialBonusScore: result?.officialBonusPoint ?? result?.bonusPoint ?? null,
+        rawOfficialBonusScore: result?.officialBonusPoint ?? null,
         scoreReason: result?.officialReason ?? '',
         isAddedBySpecialist: c.type === 'Supplementary',
         isDisabled: c.status === 'Deleted' || result?.criteriaStatus === 'Deleted',
@@ -3238,7 +3241,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         item={selectedCriterion}
         open={scoreEditOpen}
         onOpenChange={setScoreEditOpen}
-        periodBonusUsed={selectedSubmissionDetailQuery.data?.periodBonusUsed ?? null}
+        periodBonusUsed={selectedSubmissionDetailQuery.data?.periodOfficialBonusUsed ?? null}
         periodBonusLimit={selectedSubmissionDetailQuery.data?.periodBonusLimit ?? null}
         initialAttachment={selectedCriterion ? pendingScoreAttachments.get(selectedCriterion.id) ?? null : null}
         onSave={(values, attachment, attachmentChanged) => {
