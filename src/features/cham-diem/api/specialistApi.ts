@@ -131,6 +131,8 @@ export interface SubmissionApi {
   totalProposedPoint: number;
   /** Tổng điểm thưởng hiệu lực trong kỳ: điểm chính thức nếu đã chấm, nếu chưa thì dùng điểm đề xuất. */
   periodBonusUsed?: number;
+  /** Tổng điểm thưởng CHÍNH THỨC (đã xác nhận) trong kỳ — validation quota vòng chấm. */
+  periodOfficialBonusUsed?: number;
   periodBonusLimit?: number;
   totalFinalPoint: number;
   submittedAt: string | null;
