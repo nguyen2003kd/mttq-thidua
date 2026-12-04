@@ -248,7 +248,7 @@ function AttachmentButton({ label, files, onPreview }: {
 }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button type="button" variant="info" size="sm" disabled={!files.length} disabledReason="Không có tệp đính kèm." onClick={(event) => { event.stopPropagation(); setOpen(true); }}><FileText className="size-4" />Xem tệp đính kèm</Button>
+    <Button type="button" variant="info" size="sm" disabled={!files.length} disabledReason="Không có tệp đính kèm." onClick={(event) => { event.stopPropagation(); setOpen(true); }}><FileText className="size-4" />Xem hồ sơ quyết định công bố</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>{label}</DialogTitle></DialogHeader>
@@ -481,10 +481,12 @@ export default function LocalityResultsPage() {
                 <dt className="text-xs text-muted-foreground">Kết quả xếp loại</dt>
                 <dd className="mt-1"><Badge className={`max-w-full whitespace-normal px-3 py-1 text-left text-sm font-semibold leading-5 ${classificationBadgeClass(totalCurrentPoint, classifications)}`}>{classificationLabel(totalCurrentPoint, classifications)}</Badge></dd>
               </div>
+              {/* Tạm ẩn Thứ hạng — giữ code để khôi phục khi cần.
               <div className="min-w-0 lg:px-4">
                 <dt className="text-xs text-muted-foreground">Thứ hạng</dt>
                 <dd className="mt-1 text-2xl font-bold leading-none tabular-nums">{publication.rank ?? '—'}{publication.rank ? <span className="ml-0.5 text-sm font-medium text-muted-foreground">/ {publication.rankTotal}</span> : null}</dd>
               </div>
+              */}
             </dl>
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="space-y-1 rounded-lg border border-border bg-muted/30 px-4 py-3 sm:col-span-2">
@@ -500,8 +502,8 @@ export default function LocalityResultsPage() {
                 <CommentButton label="Nhận xét từ Ban thường trực" value={selectedComments?.committee} />
               </div>
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3 sm:col-span-2">
-                <p className="text-xs font-medium text-muted-foreground">Tệp đính kèm công bố</p>
-                <AttachmentButton label="Tệp đính kèm công bố" files={publication.files} onPreview={setPublicationPreviewFile} />
+                <p className="text-xs font-medium text-muted-foreground">Hồ sơ quyết định công bố</p>
+                <AttachmentButton label="Hồ sơ quyết định công bố" files={publication.files} onPreview={setPublicationPreviewFile} />
               </div>
             </div>
           </div>
