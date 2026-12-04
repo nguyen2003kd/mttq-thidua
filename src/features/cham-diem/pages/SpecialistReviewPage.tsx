@@ -2478,7 +2478,9 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const specialistForwardingFiles = specialistForwarding?.files?.length ? specialistForwarding.files : (legacySpecialistForwardingFilesQuery.data?.items ?? []);
   const specialistPermissions = getSpecialistSubmissionPermissions(selectedSubmissionStage, scoringRole);
   const isScorerRevisionStage = scoringRole === 'SCORER' && selectedSubmissionStage === 'ScorerRevisionRequested';
-  const scorerRevisionScopeLoading = isScorerRevisionStage && !selectedRevisionHistoriesQuery.isSuccess;
+  const isReviewerRevisionStage = scoringRole === 'REVIEWER' && selectedSubmissionStage === 'ReviewerRevisionRequested';
+  const isRevisionScopeStage = isScorerRevisionStage || isReviewerRevisionStage;
+  const scorerRevisionScopeLoading = isRevisionScopeStage && !selectedRevisionHistoriesQuery.isSuccess;
   const specialistActionsLocked = !specialistPermissions.canEdit || scorerRevisionScopeLoading;
   const specialistApproveLocked = !specialistPermissions.canApprove || scorerRevisionScopeLoading;
   const specialistRevisionLocked = !specialistPermissions.canRequestRevision;
@@ -2486,8 +2488,8 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const specialistLockReason = scorerRevisionScopeLoading
     ? 'Đang tải danh sách tiêu chí cần chỉnh sửa.'
     : specialistPermissions.disabledReason;
-  // Yêu cầu chỉnh sửa của Chuyên viên phụ trách thi đua khen thưởng giờ gửi thẳng về địa phương (không qua Lãnh đạo ban).
-  const revisionTargetLabel = scoringRole === 'REVIEWER' ? 'người chấm' : 'địa phương';
+  // Yêu cầu chỉnh sửa đi theo bậc thang: SCORER → địa phương, REVIEWER → người chấm, SPECIALIST → lãnh đạo ban.
+  const revisionTargetLabel = scoringRole === 'SCORER' ? 'địa phương' : scoringRole === 'REVIEWER' ? 'người chấm' : 'lãnh đạo ban';
   const displayGroup = applyOverrides(selectedGroup);
   const resultByCriteriaId = new Map(
     (selectedSubmissionDetailQuery.data?.results ?? []).map((result) => [result.criteriaId, result]),
@@ -2498,15 +2500,19 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
       ? null
       : (item.officialScore ?? 0) + (item.officialBonusScore ?? 0),
   });
-  const scorerRevisionNote = isScorerRevisionStage ? selectedRevisionNotes.reviewer : null;
+  const revisionScopeNote = isScorerRevisionStage
+    ? selectedRevisionNotes.reviewer
+    : isReviewerRevisionStage
+      ? selectedRevisionNotes.specialist
+      : null;
   const isScoringCriterionEditable = (item: SpecialistCriteriaItem) => {
     if (item.isDisabled) return false;
-    if (!isScorerRevisionStage) return true;
-    if (!selectedRevisionHistoriesQuery.isSuccess || !scorerRevisionNote) return false;
-    if (scorerRevisionNote.criteriaIds !== null) return scorerRevisionNote.criteriaIds.includes(item.id);
-    if (scorerRevisionNote.resultIds === null) return true;
+    if (!isRevisionScopeStage) return true;
+    if (!selectedRevisionHistoriesQuery.isSuccess || !revisionScopeNote) return false;
+    if (revisionScopeNote.criteriaIds !== null) return revisionScopeNote.criteriaIds.includes(item.id);
+    if (revisionScopeNote.resultIds === null) return true;
     const resultId = resultByCriteriaId.get(item.id)?.id;
-    return Boolean(resultId && scorerRevisionNote.resultIds.includes(resultId));
+    return Boolean(resultId && revisionScopeNote.resultIds.includes(resultId));
   };
   const selectedCriterion = selectedCriterionId
     ? displayGroup.items.find((item) => item.id === selectedCriterionId)
@@ -2563,7 +2569,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
       });
     }
     setScoreOverrides(newOverrides);
-    toast.success(isScorerRevisionStage
+    toast.success(isRevisionScopeStage
       ? `Đã sao chép điểm đề xuất cho ${editableItems.length} tiêu chí được yêu cầu chỉnh sửa.`
       : `Đã sao chép điểm đề xuất cho ${editableItems.length} tiêu chí chưa có điểm chuyên viên chấm.`);
   };
@@ -2642,7 +2648,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
 
     for (const [criteriaId, file] of pendingScoreAttachments) {
       const criterion = displayGroup.items.find((item) => item.id === criteriaId);
-      if (isScorerRevisionStage && (!criterion || !isScoringCriterionEditable(criterion))) {
+      if (isRevisionScopeStage && (!criterion || !isScoringCriterionEditable(criterion))) {
         skippedCriteriaIds.push(criteriaId);
         continue;
       }
@@ -2949,7 +2955,11 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
             <TableBody>
               {sortedDetailItems.map((item) => {
                 const result = resultByCriteriaId.get(item.id);
-                const reviewerNote = isScorerRevisionStage ? revisionNoteForResult(selectedRevisionNotes.reviewer, result) : null;
+                const reviewerNote = isScorerRevisionStage
+                  ? revisionNoteForResult(selectedRevisionNotes.reviewer, result)
+                  : isReviewerRevisionStage
+                    ? revisionNoteForResult(selectedRevisionNotes.specialist, result)
+                    : null;
                 const specialistRevisionNotes = leaderRevisionNotesForResult(selectedRevisionNotes.scorerRequest, result?.id, result?.criteriaId);
                 const leaderRevisionNotes = leaderRevisionNotesForResult(selectedRevisionNotes.leaderRequest, result?.id, result?.criteriaId);
                 const historyExpanded = expandedCriterionHistoryId === item.id;
@@ -3061,7 +3071,11 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         <div className="divide-y divide-border xl:hidden">
           {sortedDetailItems.map((item) => {
             const result = resultByCriteriaId.get(item.id);
-            const reviewerNote = isScorerRevisionStage ? revisionNoteForResult(selectedRevisionNotes.reviewer, result) : null;
+            const reviewerNote = isScorerRevisionStage
+                  ? revisionNoteForResult(selectedRevisionNotes.reviewer, result)
+                  : isReviewerRevisionStage
+                    ? revisionNoteForResult(selectedRevisionNotes.specialist, result)
+                    : null;
             const specialistRevisionNotes = leaderRevisionNotesForResult(selectedRevisionNotes.scorerRequest, result?.id, result?.criteriaId);
             const leaderRevisionNotes = leaderRevisionNotesForResult(selectedRevisionNotes.leaderRequest, result?.id, result?.criteriaId);
             const historyExpanded = expandedCriterionHistoryId === item.id;
