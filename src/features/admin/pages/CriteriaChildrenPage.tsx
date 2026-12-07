@@ -104,6 +104,25 @@ export default function CriteriaChildrenPage() {
   const criteriaMaxPointTotal = useMemo(() => groupCriteria.reduce((total, item) => total + item.maxScore, 0), [groupCriteria]);
   const criteria = useMemo(() => criteriaPage?.items.map(toItem) ?? [], [criteriaPage]);
   const hideChildStatus = group?.status === 'Draft';
+  const reorderMutation = useMutation({
+    mutationFn: ({ ids }: { ids: string[] }) => criteriaGroupsApi.reorderCriteria(id!, ids),
+    onSuccess: async () => { await invalidateCriteria(); },
+    onError: (apiError) => toast.error(getCriteriaApiError(apiError)),
+  });
+  const isCanonicalOrder = sortBy === 'createdAt' && !search;
+  const canReorder = Boolean(group) && group!.status !== 'Published' && isCanonicalOrder && !reorderMutation.isPending;
+  const handleReorder = (draggedId: string, targetId: string, position: 'before' | 'after') => {
+    if (!canReorder) return;
+    const ids = criteria.map((item) => item.id);
+    const from = ids.indexOf(draggedId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    const reordered = [...ids];
+    reordered.splice(from, 1);
+    const insertAt = reordered.indexOf(targetId) + (position === 'after' ? 1 : 0);
+    reordered.splice(insertAt, 0, draggedId);
+    reorderMutation.mutate({ ids: reordered });
+  };
   const columns = useMemo<ColumnDef<CriteriaItem>[]>(() => [
     {
       accessorKey: 'name',
@@ -239,6 +258,7 @@ export default function CriteriaChildrenPage() {
         columns={columns}
         loading={isLoadingCriteria}
         variant="list"
+        rowDragDrop={canReorder ? { onReorder: handleReorder } : undefined}
         getRowId={(item) => item.id}
         selectedRowId={selected?.id}
         searchable

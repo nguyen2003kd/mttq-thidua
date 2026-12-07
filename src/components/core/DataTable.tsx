@@ -42,7 +42,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { Search, X, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { Search, X, ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, GripVertical, SlidersHorizontal } from 'lucide-react';
 
 const getAlignClass = (align: 'left' | 'center' | 'right' | undefined, fallback: 'left' | 'center' | 'right' = 'left') => {
   const resolved = align ?? fallback;
@@ -130,6 +130,11 @@ export interface DataTableProps<TData, TValue = unknown> {
   footer?: ReactNode;
   /** Render toàn bộ hàng cho bảng nghiệp vụ có ô nhập liệu phức tạp. */
   renderRow?: (row: Row<TData>, context: { selected: boolean; index: number; visibleColumnIds: string[] }) => ReactNode;
+  /** Kéo-thả sắp xếp hàng (chỉ áp dụng cho variant list): canDrag quyết định hàng nào được kéo, onReorder nhận id hàng bị kéo + hàng đích + vị trí thả. */
+  rowDragDrop?: {
+    canDrag?: (row: TData) => boolean;
+    onReorder: (draggedId: string, targetId: string, position: 'before' | 'after') => void;
+  };
   /** Hiện menu để người dùng tùy chọn các cột cần xem. */
   enableColumnVisibility?: boolean;
   /** Khóa riêng để ghi nhớ cột đã ẩn/hiện trên từng bảng. */
@@ -218,6 +223,7 @@ export function DataTable<TData, TValue = unknown>({
   tableContainerClassName,
   footer,
   renderRow,
+  rowDragDrop,
   stickyTitle,
   stickyDescription,
   enableColumnVisibility = true,
@@ -234,6 +240,8 @@ export function DataTable<TData, TValue = unknown>({
   const sortingResetKeyRef = useRef(sortingResetKey);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [dragRowId, setDragRowId] = useState<string | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{ rowId: string; position: 'before' | 'after' } | null>(null);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(() => {
     if (typeof window === 'undefined') return {};
     try {
@@ -591,7 +599,7 @@ export function DataTable<TData, TValue = unknown>({
                           onClick={header.column.getToggleSortingHandler()}
                         className={cn(
                           'flex h-full w-full cursor-pointer items-center gap-1.5 px-4 box-border text-primary-foreground transition-colors hover:text-primary-foreground/75',
-                          idx === 0 && 'pl-5',
+                          idx === 0 && (rowDragDrop ? 'pl-8' : 'pl-5'),
                           idx === arr.length - 1 && 'pr-5',
                           alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'flex-row-reverse justify-start' : 'justify-start',
                         )}
@@ -606,7 +614,7 @@ export function DataTable<TData, TValue = unknown>({
                     ) : (
                       <div className={cn(
                         'flex h-full w-full items-center gap-1.5 px-4 box-border',
-                        idx === 0 && 'pl-5',
+                        idx === 0 && (rowDragDrop ? 'pl-8' : 'pl-5'),
                         idx === arr.length - 1 && 'pr-5',
                         alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'justify-end' : 'justify-start',
                       )}>
@@ -641,7 +649,7 @@ export function DataTable<TData, TValue = unknown>({
                 style={{ gridTemplateColumns: listGridTemplate }}
               >
                 {visibleColumns.map((col, sIdx) => (
-                    <div key={col.id} className={cn('relative flex items-center h-11 px-4 box-border', sIdx === 0 && 'pl-5', sIdx === visibleColumns.length - 1 && 'pr-5')}>
+                    <div key={col.id} className={cn('relative flex items-center h-11 px-4 box-border', sIdx === 0 && (rowDragDrop ? 'pl-8' : 'pl-5'), sIdx === visibleColumns.length - 1 && 'pr-5')}>
                       <Skeleton className="h-5 w-full max-w-[140px]" />
                     {sIdx < visibleColumns.length - 1 && (
                       <span className="absolute right-0 top-0 h-full border-r border-primary/15" />
@@ -672,6 +680,23 @@ export function DataTable<TData, TValue = unknown>({
               <div
                 key={row.id}
                 data-state={row.getIsSelected() ? 'selected' : undefined}
+                onDragOver={rowDragDrop ? (event) => {
+                  if (!dragRowId || dragRowId === row.id) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  setDropIndicator((prev) => (prev?.rowId === row.id && prev.position === position ? prev : { rowId: row.id, position }));
+                } : undefined}
+                onDragLeave={rowDragDrop ? () => setDropIndicator((prev) => (prev?.rowId === row.id ? null : prev)) : undefined}
+                onDrop={rowDragDrop ? (event) => {
+                  event.preventDefault();
+                  if (dragRowId && dragRowId !== row.id && dropIndicator?.rowId === row.id) {
+                    rowDragDrop.onReorder(dragRowId, row.id, dropIndicator.position);
+                  }
+                  setDragRowId(null);
+                  setDropIndicator(null);
+                } : undefined}
                 onClick={enableRowSelection ? () => row.toggleSelected() : onRowClick ? () => onRowClick(row.original) : undefined}
                 onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row.original) : undefined}
                 className={cn(
@@ -679,9 +704,37 @@ export function DataTable<TData, TValue = unknown>({
                   !showPaginationBar && 'last:rounded-b-[calc(var(--radius)_-_1px)]',
                   (enableRowSelection || onRowClick) && 'cursor-pointer',
                   (row.getIsSelected() || row.id === selectedRowId) && 'bg-primary/10',
+                  dragRowId === row.id && 'opacity-50',
+                  dragRowId && dragRowId !== row.id && dropIndicator?.rowId !== row.id && 'opacity-75',
+                  dropIndicator?.rowId === row.id && 'bg-primary/[0.08]',
+                  dropIndicator?.rowId === row.id && (dropIndicator.position === 'before' ? 'shadow-[inset_0_3px_0_0_var(--color-primary)]' : 'shadow-[inset_0_-3px_0_0_var(--color-primary)]'),
                 )}
                 style={{ gridTemplateColumns: listGridTemplate }}
               >
+                {rowDragDrop && (rowDragDrop.canDrag?.(row.original) ?? true) && (
+                  <span
+                    role="button"
+                    aria-label="Kéo để thay đổi thứ tự"
+                    title="Kéo để thay đổi thứ tự"
+                    draggable
+                    onDragStart={(event) => {
+                      event.stopPropagation();
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', row.id);
+                      const rowEl = (event.currentTarget as HTMLElement).parentElement;
+                      if (rowEl) event.dataTransfer.setDragImage(rowEl, 24, 22);
+                      setDragRowId(row.id);
+                    }}
+                    onDragEnd={() => { setDragRowId(null); setDropIndicator(null); }}
+                    onClick={(event) => event.stopPropagation()}
+                    className={cn(
+                      'absolute left-1.5 top-1/2 z-10 -translate-y-1/2 cursor-grab rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing',
+                      dragRowId === row.id && 'cursor-grabbing text-primary',
+                    )}
+                  >
+                    <GripVertical className="size-4" aria-hidden />
+                  </span>
+                )}
                 {row.getVisibleCells().map((cell, idx, arr) => {
                   const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
                   const alignClass = getAlignClass(meta?.align, idx === 0 ? 'left' : 'center');
@@ -695,7 +748,7 @@ export function DataTable<TData, TValue = unknown>({
                       key={cell.id}
                       className={cn(
                         'relative flex items-center min-w-0 h-11 px-4 box-border',
-                        isFirst && 'pl-5',
+                        isFirst && (rowDragDrop ? 'pl-8' : 'pl-5'),
                         idx === arr.length - 1 && 'pr-5',
                         alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'justify-end' : 'justify-start',
                         meta?.className,
