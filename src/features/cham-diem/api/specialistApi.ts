@@ -128,6 +128,7 @@ export interface SubmissionApi {
   id: string;
   criteriaGroupId: string;
   criteriaGroupName: string | null;
+  departmentName?: string | null;
   currentStage: SubmissionStage;
   totalProposedPoint: number;
   /** Tổng điểm thưởng hiệu lực trong kỳ: điểm chính thức nếu đã chấm, nếu chưa thì dùng điểm đề xuất. */

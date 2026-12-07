@@ -1998,9 +1998,10 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   );
 
   const filteredLocalityRows = useMemo(() => {
-    const keyword = debouncedLocalitySearch.trim().toLocaleLowerCase('vi');
+    const stripMarks = (value: string) => value.toLocaleLowerCase('vi').replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const keyword = stripMarks(debouncedLocalitySearch.trim());
     return localityRows.filter((row) => {
-      const matchesSearch = !keyword || `${row.localityId} ${row.localityName}`.toLocaleLowerCase('vi').includes(keyword);
+      const matchesSearch = !keyword || stripMarks(`${row.localityId} ${row.localityName}`).includes(keyword);
       return matchesSearch;
     });
   }, [localityRows, debouncedLocalitySearch]);

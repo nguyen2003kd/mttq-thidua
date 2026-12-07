@@ -385,6 +385,7 @@ function LocalityCriteriaDialog({
                           <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold tabular-nums text-primary">{index + 1}</span>
                           <span className="min-w-0 font-semibold leading-6 text-foreground">
                             {submission.criteriaGroupName?.trim() || "Nhóm tiêu chí " + (index + 1)}
+                            {submission.departmentName && <span className="block text-xs font-normal text-muted-foreground">{submission.departmentName}</span>}
                           </span>
                         </span>
                         <span className="text-sm">
