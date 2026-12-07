@@ -78,9 +78,9 @@ export function getSpecialistSubmissionPermissions(stage: SubmissionStage | null
   // thêm / bổ sung tiêu chí — 2 thao tác không khóa lẫn nhau.
   const canReviseWhileWaiting = role === 'SPECIALIST' && stage === 'RequiresRevision';
   return {
-    /** Được nhập/sửa điểm — reviewer chỉ duyệt, không chấm; RIÊNG khi hồ sơ bị chuyên viên trả về
-     * (ReviewerRevisionRequested) reviewer được sửa điểm theo luồng bậc thang. */
-    canEdit: isActionable && (role !== 'REVIEWER' || stage === 'ReviewerRevisionRequested'),
+    /** Được nhập/sửa điểm — reviewer chỉ duyệt hoặc trả xuống người chấm, không tự sửa điểm
+     * kể cả khi hồ sơ bị chuyên viên trả về (ReviewerRevisionRequested). */
+    canEdit: isActionable && role !== 'REVIEWER',
     /** Được duyệt/gửi hồ sơ lên cấp tiếp theo tại stage hiện tại. */
     canApprove: isActionable,
     /** Được yêu cầu chỉnh sửa ở bước liền trước trong luồng. */
