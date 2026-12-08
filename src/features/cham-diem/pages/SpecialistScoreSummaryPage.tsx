@@ -45,6 +45,7 @@ import {
   type SubmissionApi,
   type SubmissionStage,
 } from "@/features/cham-diem/api/specialistApi";
+import { exportLocalityDetailToExcel } from '@/features/cham-diem/utils/localityDetailExport';
 import { clustersApi } from "@/features/admin/api/clustersApi";
 import { periodsApi } from "@/features/admin/api/periodsApi";
 import { useAuthStore } from "@/store/authStore";
@@ -209,12 +210,36 @@ function LocalityCriteriaDialog({
   locality,
   onClose,
   canReview,
+  periodName,
 }: {
   locality: LocalityScoreSummary | null;
   onClose: () => void;
   canReview: boolean;
+  periodName: string | null;
 }) {
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={!locality || locality.submissions.length === 0 || exporting}
+      onClick={async () => {
+        if (!locality) return;
+        setExporting(true);
+        try {
+          const safeName = locality.localityName.replace(/[\\/:*?"<>|]/g, ' ').trim();
+          await exportLocalityDetailToExcel(locality.localityName, periodName, locality.submissions, `chi-tiet-cham-diem-${safeName || 'dia-phuong'}.xlsx`);
+          toast.success('Đã xuất file excel chi tiết chấm điểm.');
+        } catch {
+          toast.error('Không xuất được file excel. Vui lòng thử lại.');
+        } finally {
+          setExporting(false);
+        }
+      }}
+    ><Download className="size-4" />{exporting ? 'Đang xuất…' : 'Xuất excel'}</Button>
+  );
   const [detailSort, setDetailSort] = useState<TableSortState>(null);
   const selectedSubmission = locality?.submissions.find(
     (submission) => submission.id === selectedSubmissionId,
@@ -364,7 +389,10 @@ function LocalityCriteriaDialog({
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold text-foreground">Danh sách nhóm tiêu chí</h3>
-                <Badge variant="secondary">{locality?.submissions.length ?? 0} nhóm</Badge>
+                <div className="flex items-center gap-2">
+                  <Badge variant="secondary">{locality?.submissions.length ?? 0} nhóm</Badge>
+                  {exportButton}
+                </div>
               </div>
               {(locality?.submissions.length ?? 0) === 0 ? (
                 <p className="rounded-md border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
@@ -1024,6 +1052,7 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
         locality={selectedLocality}
         onClose={() => setSelectedLocalityId(null)}
         canReview={canReview}
+        periodName={periods.find((period) => period.id === periodFilter)?.name ?? null}
       />
       {canPublish && <ResultPublicationDialog open={publishOpen} onOpenChange={setPublishOpen} selectedPeriodId={periodFilter} />}
     </div>
