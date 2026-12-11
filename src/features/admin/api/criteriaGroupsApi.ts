@@ -11,6 +11,8 @@ export interface CriteriaApi {
   type: 'Standard' | 'Supplementary' | string;
   targetSubmissionId: string | null;
   content: string;
+  /** Thứ tự hiển thị trong nhóm — giữ đúng thứ tự dòng Excel khi import; backend đã sort sẵn. */
+  sortOrder?: number;
   maxPoint: number;
   deadline: string | null;
   note: string | null;
@@ -101,6 +103,8 @@ export interface CriteriaGroupPayload {
 export interface CriteriaPayload {
   type: 'Standard';
   content: string;
+  /** Thứ tự hiển thị trong nhóm — giữ đúng thứ tự dòng Excel khi import; backend đã sort sẵn. */
+  sortOrder?: number;
   maxPoint: number;
   deadline?: string | null;
   note?: string;
@@ -150,6 +154,8 @@ export const criteriaGroupsApi = {
     request<CriteriaApi[]>({ url: '/api/v1/criteria/bulk', method: 'POST', data: { criteriaGroupId, items } }),
   updateCriteria: (id: string, payload: Omit<CriteriaPayload, 'type'> & { changeReason?: string }) =>
     request<CriteriaApi>({ url: `/api/v1/criteria/${id}`, method: 'PUT', data: payload }),
+  reorderCriteria: (criteriaGroupId: string, criteriaIds: string[]) =>
+    request<CriteriaGroupApi>({ url: '/api/v1/criteria/reorder', method: 'PUT', data: { criteriaGroupId, criteriaIds } }),
   deleteCriteria: (id: string) =>
     request<CriteriaGroupApi>({ url: `/api/v1/criteria/${id}`, method: 'DELETE' }),
   bulkUpdateStatus: (criteriaIds: string[], status: Exclude<CriteriaStatusApi, 'Deleted'>) =>

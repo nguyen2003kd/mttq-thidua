@@ -78,7 +78,8 @@ export function getSpecialistSubmissionPermissions(stage: SubmissionStage | null
   // thêm / bổ sung tiêu chí — 2 thao tác không khóa lẫn nhau.
   const canReviseWhileWaiting = role === 'SPECIALIST' && stage === 'RequiresRevision';
   return {
-    /** Được nhập/sửa điểm — reviewer chỉ duyệt, không chấm. */
+    /** Được nhập/sửa điểm — reviewer chỉ duyệt hoặc trả xuống người chấm, không tự sửa điểm
+     * kể cả khi hồ sơ bị chuyên viên trả về (ReviewerRevisionRequested). */
     canEdit: isActionable && role !== 'REVIEWER',
     /** Được duyệt/gửi hồ sơ lên cấp tiếp theo tại stage hiện tại. */
     canApprove: isActionable,
@@ -127,6 +128,7 @@ export interface SubmissionApi {
   id: string;
   criteriaGroupId: string;
   criteriaGroupName: string | null;
+  departmentName?: string | null;
   currentStage: SubmissionStage;
   totalProposedPoint: number;
   /** Tổng điểm thưởng hiệu lực trong kỳ: điểm chính thức nếu đã chấm, nếu chưa thì dùng điểm đề xuất. */
