@@ -8,6 +8,7 @@ import { ArrowLeft, Eye, Search } from 'lucide-react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Button, DataTable, EmptyState, PageHeader, PageLoading } from '@/components/core';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
+import { useClusterGroupingData } from '@/hooks/useClusterGroupingData';
 import { Badge } from '@/components/ui/badge';
 import { isRealSubmission, specialistApi, type SubmissionApi, type SubmissionStage } from '@/features/cham-diem/api/specialistApi';
 import type { CriteriaGroupApi } from '@/features/admin/api/criteriaGroupsApi';
@@ -86,6 +87,7 @@ export default function ScoreByCriteriaPage() {
     { accessorFn: (group) => group.status, header: 'Trạng thái', cell: ({ row }) => <Badge variant={row.original.status === 'Applied' || row.original.status === 'Published' ? 'success' : 'outline'}>{row.original.status}</Badge>, meta: { align: 'center', sortable: true, list: { width: 'minmax(140px,.7fr)' } } },
   ], []);
 
+  const { groups: clusterGroups, wardToCluster } = useClusterGroupingData();
   const rows = useMemo<LocalityScoreRow[]>(() => (submissionsQuery.data?.items ?? [])
     .filter(isRealSubmission)
     .map((submission) => ({
@@ -150,6 +152,7 @@ export default function ScoreByCriteriaPage() {
       />
       <DataTable
         data={rows}
+        rowGrouping={clusterGroups.length > 0 ? { getGroupId: (row) => wardToCluster.get(row.code) ?? null, groups: clusterGroups, ungroupedLabel: 'Chưa phân cụm', unitLabel: 'địa phương' } : undefined}
         columns={columns}
         pageSize={10}
         variant="list"
