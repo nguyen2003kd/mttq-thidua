@@ -70,6 +70,7 @@ import type { CriteriaGroupApi } from '@/features/admin/api/criteriaGroupsApi';
 import { getRevisionNotes, leaderRevisionNotesForResult, resolveHistoryAction, revisionNoteForResult, translateLegacyReason, type RevisionNote, type RevisionRequestStage } from '../revisionNotes';
 import { useAuthStore } from '@/store/authStore';
 import { usePeriodStore } from '@/store/periodStore';
+import { clustersApi } from '@/features/admin/api/clustersApi';
 import { periodsApi } from '@/features/admin/api/periodsApi';
 import {
   localityApi,
@@ -2010,6 +2011,50 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     [filteredLocalityRows, localitySort],
   );
 
+  // Danh sách cụm thi đua — group địa phương theo cụm ở màn danh sách.
+  const clustersQuery = useQuery({
+    queryKey: dataQueryKey(apiQueryKey({}, { url: '/api/v1/clusters' })),
+    queryFn: () => clustersApi.list(),
+    enabled: !diaPhuongId,
+  });
+  const [collapsedClusters, setCollapsedClusters] = useState<Set<string>>(new Set());
+  const toggleClusterCollapse = (key: string) =>
+    setCollapsedClusters((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  // Gom các địa phương theo cụm (giữ nguyên thứ tự sort bên trong từng cụm).
+  // Chưa cấu hình cụm nào / không tải được cụm → một section phẳng không header.
+  const clusterSections = useMemo(() => {
+    const clusters = clustersQuery.data ?? [];
+    if (clusters.length === 0) {
+      return [{ key: '__all__', name: '', rows: sortedLocalityRows }];
+    }
+    const wardToCluster = new Map<string, string>();
+    for (const cluster of clusters) {
+      for (const ward of cluster.wards) wardToCluster.set(ward.wardCode, cluster.id);
+    }
+    const NO_CLUSTER = '__none__';
+    const rowsByCluster = new Map<string, LocalityRow[]>();
+    for (const row of sortedLocalityRows) {
+      const clusterId = wardToCluster.get(row.localityId) ?? NO_CLUSTER;
+      const list = rowsByCluster.get(clusterId);
+      if (list) list.push(row);
+      else rowsByCluster.set(clusterId, [row]);
+    }
+    const sections = clusters
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }))
+      .filter((cluster) => rowsByCluster.has(cluster.id))
+      .map((cluster) => ({ key: cluster.id, name: cluster.name, rows: rowsByCluster.get(cluster.id)! }));
+    const unclustered = rowsByCluster.get(NO_CLUSTER);
+    if (unclustered?.length) sections.push({ key: NO_CLUSTER, name: 'Chưa phân cụm', rows: unclustered });
+    return sections;
+  }, [clustersQuery.data, sortedLocalityRows]);
+
   if (!diaPhuongId) {
     const visibleRows = filteredLocalityRows;
     const sortedRows = sortedLocalityRows;
@@ -2022,6 +2067,87 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     if (allSubmissionsQuery.isError || groupsQuery.isError) {
       return <EmptyState title="Không tải được dữ liệu" description={getFilesApiError(allSubmissionsQuery.error ?? groupsQuery.error)} />;
     }
+
+    const renderLocalityTableRow = (row: LocalityRow, indented = false) => {
+      const newGroups = row.hasNewSubmissions ? 1 : 0;
+      const [completedCount, totalCount] = row.completionRate.split('/').map((part) => Number(part.trim()) || 0);
+      const completionPercent = totalCount > 0 ? Math.min(100, Math.round((completedCount / totalCount) * 100)) : 0;
+
+      return (
+        <TableRow
+          key={row.localityId}
+          aria-selected={selectedLocalityId === row.localityId}
+          className={cn(
+            'animate-in fade-in duration-200 motion-reduce:animate-none',
+            selectedLocalityId === row.localityId
+              ? 'cursor-pointer bg-primary/10 hover:bg-primary/10'
+              : row.overallStatus === 'CHO_DUYET' || row.overallStatus === 'YEU_CAU_SUA'
+                ? 'cursor-pointer bg-warning/15 hover:bg-warning/25'
+                : 'cursor-pointer transition-colors hover:bg-muted/70',
+          )}
+          onClick={() => setSelectedLocalityId(row.localityId)}
+          onDoubleClick={() => navigate(withGroupPeriodFilter(`${basePath}/${row.localityId}`))}
+        >
+          <TableCell className={cn('whitespace-normal px-4 py-3.5', indented && 'border-l-[3px] border-l-primary/15 pl-9')}>
+            <div className="flex items-center gap-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-4" /></span>
+              <div className="min-w-0">
+                <p className="font-semibold leading-5 text-foreground">{row.localityName}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{row.localityId}</p>
+              </div>
+            </div>
+          </TableCell>
+          <TableCell className="px-4 py-3.5 text-center">
+            <div className="flex flex-col items-center gap-1.5">
+              <span className="whitespace-nowrap leading-none"><span className="font-semibold tabular-nums">{row.completionRate}</span><span className="ml-1 text-xs text-muted-foreground">nhóm</span></span>
+              <span
+                role="progressbar"
+                aria-valuenow={completionPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-1 w-14 overflow-hidden rounded-full bg-muted"
+              >
+                <span className="block h-full rounded-full bg-primary/70 transition-all duration-300" style={{ width: `${completionPercent}%` }} />
+              </span>
+            </div>
+          </TableCell>
+          <TableCell className="px-4 py-3.5 text-center"><OverallStatusBadge status={row.overallStatus} /></TableCell>
+          <TableCell className="px-4 py-3.5 text-center">{newGroups > 0 ? <Badge variant="secondary">{newGroups} nhóm</Badge> : <span className="text-muted-foreground/70">—</span>}</TableCell>
+          <TableCell className="px-4 py-3.5 text-center">{row.hasModificationRequest ? <Badge variant="warning">Có</Badge> : <span className="text-muted-foreground/70">Không</span>}</TableCell>
+          <TableCell className="px-4 py-3.5 text-center">{row.hasNewSubmissions ? <Badge variant="secondary">Có</Badge> : <span className="text-muted-foreground/70">Không</span>}</TableCell>
+        </TableRow>
+      );
+    };
+
+    const renderLocalityCard = (row: LocalityRow) => (
+        <article
+          key={row.localityId}
+          className={cn(
+            'rounded-lg border p-4 sm:p-5',
+            row.overallStatus === 'CHO_DUYET' || row.overallStatus === 'YEU_CAU_SUA'
+              ? 'border-warning/50 bg-warning/15'
+              : 'border-border bg-card',
+          )}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-5" /></span>
+              <div className="min-w-0">
+                <h3 className="font-semibold leading-5 text-foreground">{row.localityName}</h3>
+                <p className="mt-1 text-xs text-muted-foreground">{row.localityId}</p>
+              </div>
+            </div>
+            <OverallStatusBadge status={row.overallStatus} />
+          </div>
+          <dl className="mt-4 grid grid-cols-2 overflow-hidden rounded-md border border-border bg-border sm:grid-cols-4">
+            <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Đã hoàn thành</dt><dd className="mt-1 font-semibold tabular-nums">{row.completionRate} nhóm</dd></div>
+            <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Tiêu chí mới</dt><dd className="mt-1 font-semibold tabular-nums">{row.hasNewSubmissions ? '1 nhóm' : '0 nhóm'}</dd></div>
+            <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Yêu cầu sửa</dt><dd className="mt-1 font-medium">{row.hasModificationRequest ? 'Có' : 'Không'}</dd></div>
+            <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Cập nhật mới</dt><dd className="mt-1 font-medium">{row.hasNewSubmissions ? 'Có' : 'Không'}</dd></div>
+          </dl>
+          <Button variant="info" className="mt-4 w-full sm:w-auto" onClick={() => navigate(withGroupPeriodFilter(`${basePath}/${row.localityId}`))}><Eye className="size-4" />Xem hồ sơ</Button>
+        </article>
+    );
 
     return (
       <div className="space-y-6">
@@ -2148,37 +2274,40 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {sortedRows.map((row) => {
-                  const newGroups = row.hasNewSubmissions ? 1 : 0;
+                {clusterSections.map((section) => {
+                  const isCollapsed = collapsedClusters.has(section.key);
                   return (
-                  <TableRow
-                    key={row.localityId}
-                    aria-selected={selectedLocalityId === row.localityId}
-                    className={
-                      selectedLocalityId === row.localityId
-                        ? 'cursor-pointer bg-primary/10 hover:bg-primary/10'
-                        : row.overallStatus === 'CHO_DUYET' || row.overallStatus === 'YEU_CAU_SUA'
-                          ? 'cursor-pointer bg-warning/15 hover:bg-warning/25'
-                          : 'cursor-pointer hover:bg-muted'
-                    }
-                    onClick={() => setSelectedLocalityId(row.localityId)}
-                    onDoubleClick={() => navigate(withGroupPeriodFilter(`${basePath}/${row.localityId}`))}
-                  >
-                    <TableCell className="whitespace-normal border-r border-primary/15 px-4 py-4">
-                      <div className="flex items-center gap-3">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-4" /></span>
-                        <div className="min-w-0">
-                          <p className="font-semibold leading-5 text-foreground">{row.localityName}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{row.localityId}</p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-4 text-center"><span className="font-semibold tabular-nums">{row.completionRate}</span><span className="ml-1 text-xs text-muted-foreground">nhóm</span></TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-4 text-center"><OverallStatusBadge status={row.overallStatus} /></TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-4 text-center">{newGroups > 0 ? <Badge variant="secondary">{newGroups} nhóm</Badge> : <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-4 text-center">{row.hasModificationRequest ? <Badge variant="warning">Có</Badge> : <span className="text-muted-foreground">Không</span>}</TableCell>
-                    <TableCell className="px-4 py-4 text-center">{row.hasNewSubmissions ? <Badge variant="secondary">Có</Badge> : <span className="text-muted-foreground">Không</span>}</TableCell>
-                  </TableRow>
+                    <Fragment key={section.key}>
+                      {section.name ? (
+                        <TableRow
+                          className={cn(
+                            'transition-colors',
+                            isCollapsed
+                              ? 'bg-muted/40 hover:bg-muted/70'
+                              : 'bg-primary/[0.07] hover:bg-primary/10',
+                          )}
+                        >
+                          <TableCell colSpan={6} className={cn('border-l-[3px] p-0 transition-colors', isCollapsed ? 'border-l-transparent' : 'border-l-primary')}>
+                            <button
+                              type="button"
+                              aria-expanded={!isCollapsed}
+                              onClick={() => toggleClusterCollapse(section.key)}
+                              className="flex min-h-11 w-full cursor-pointer items-center gap-2 px-4 py-2 text-left outline-none transition-colors focus-visible:bg-primary/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+                            >
+                              <ChevronRight
+                                className={cn(
+                                  'size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none',
+                                  !isCollapsed && 'rotate-90 text-primary',
+                                )}
+                              />
+                              <span className={cn('text-sm font-semibold', isCollapsed ? 'text-foreground' : 'text-primary')}>{section.name}</span>
+                              <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{section.rows.length} địa phương</span>
+                            </button>
+                          </TableCell>
+                        </TableRow>
+                      ) : null}
+                      {isCollapsed ? null : section.rows.map((row) => renderLocalityTableRow(row, Boolean(section.name)))}
+                    </Fragment>
                   );
                 })}
                 {visibleRows.length === 0 && <TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">Không có địa phương phù hợp.</TableCell></TableRow>}
@@ -2186,36 +2315,41 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
             </Table>
           </div>
 
-          <div className="xl:hidden">
-            {sortedRows.length > 0 ? sortedRows.map((row) => (
-              <article
-                key={row.localityId}
-                className={cn(
-                  'rounded-lg border p-4 sm:p-5',
-                  row.overallStatus === 'CHO_DUYET' || row.overallStatus === 'YEU_CAU_SUA'
-                    ? 'border-warning/50 bg-warning/15'
-                    : 'border-border bg-card',
-                )}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-5" /></span>
-                    <div className="min-w-0">
-                      <h3 className="font-semibold leading-5 text-foreground">{row.localityName}</h3>
-                      <p className="mt-1 text-xs text-muted-foreground">{row.localityId}</p>
+          <div className="space-y-4 px-4 py-4 sm:px-5 xl:hidden">
+            {sortedRows.length > 0 ? clusterSections.map((section) => {
+              const isCollapsed = collapsedClusters.has(section.key);
+              return (
+                <div key={section.key} className="space-y-3">
+                  {section.name ? (
+                    <button
+                      type="button"
+                      aria-expanded={!isCollapsed}
+                      onClick={() => toggleClusterCollapse(section.key)}
+                      className={cn(
+                        'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
+                        isCollapsed
+                          ? 'border-border bg-muted/40 hover:bg-muted/70'
+                          : 'border-primary/20 border-l-[3px] border-l-primary bg-primary/[0.07] hover:bg-primary/10',
+                      )}
+                    >
+                      <ChevronRight
+                        className={cn(
+                          'size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none',
+                          !isCollapsed && 'rotate-90 text-primary',
+                        )}
+                      />
+                      <span className={cn('text-sm font-semibold', isCollapsed ? 'text-foreground' : 'text-primary')}>{section.name}</span>
+                      <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{section.rows.length} địa phương</span>
+                    </button>
+                  ) : null}
+                  {isCollapsed ? null : (
+                    <div className={cn('space-y-3', section.name && 'ml-1 border-l-2 border-primary/15 pl-3')}>
+                      {section.rows.map((row) => renderLocalityCard(row))}
                     </div>
-                  </div>
-                  <OverallStatusBadge status={row.overallStatus} />
+                  )}
                 </div>
-                <dl className="mt-4 grid grid-cols-2 overflow-hidden rounded-md border border-border bg-border sm:grid-cols-4">
-                  <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Đã hoàn thành</dt><dd className="mt-1 font-semibold tabular-nums">{row.completionRate} nhóm</dd></div>
-                  <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Tiêu chí mới</dt><dd className="mt-1 font-semibold tabular-nums">{row.hasNewSubmissions ? '1 nhóm' : '0 nhóm'}</dd></div>
-                  <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Yêu cầu sửa</dt><dd className="mt-1 font-medium">{row.hasModificationRequest ? 'Có' : 'Không'}</dd></div>
-                  <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Cập nhật mới</dt><dd className="mt-1 font-medium">{row.hasNewSubmissions ? 'Có' : 'Không'}</dd></div>
-                </dl>
-                <Button variant="info" className="mt-4 w-full sm:w-auto" onClick={() => navigate(withGroupPeriodFilter(`${basePath}/${row.localityId}`))}><Eye className="size-4" />Xem hồ sơ</Button>
-              </article>
-            )) : (
+              );
+            }) : (
               <p className="px-4 py-12 text-center text-sm text-muted-foreground">Không có địa phương phù hợp.</p>
             )}
           </div>

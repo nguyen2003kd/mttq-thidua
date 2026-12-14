@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, isValidElement, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useState, useMemo, useEffect, useRef, isValidElement, type CSSProperties, type ReactNode } from 'react';
 import { useUIStore } from '@/store/uiStore';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
@@ -135,6 +135,15 @@ export interface DataTableProps<TData, TValue = unknown> {
     canDrag?: (row: TData) => boolean;
     onReorder: (draggedId: string, targetId: string, position: 'before' | 'after') => void;
   };
+  /** Gom nhóm hàng theo cụm (chỉ variant list): hiển thị header nhóm thu gọn/mở rộng được, hàng trong nhóm giữ nguyên thứ tự sort hiện tại. Khi bật, phân trang tự vô hiệu vì cần hiển thị trọn cấu trúc nhóm. */
+  rowGrouping?: {
+    getGroupId: (row: TData) => string | null;
+    /** Danh sách nhóm theo thứ tự hiển thị mong muốn. */
+    groups: Array<{ id: string; name: string }>;
+    ungroupedLabel?: string;
+    /** Hậu tố đơn vị trong badge đếm, ví dụ "địa phương". */
+    unitLabel?: string;
+  };
   /** Hiện menu để người dùng tùy chọn các cột cần xem. */
   enableColumnVisibility?: boolean;
   /** Khóa riêng để ghi nhớ cột đã ẩn/hiện trên từng bảng. */
@@ -224,6 +233,7 @@ export function DataTable<TData, TValue = unknown>({
   footer,
   renderRow,
   rowDragDrop,
+  rowGrouping,
   stickyTitle,
   stickyDescription,
   enableColumnVisibility = true,
@@ -237,6 +247,7 @@ export function DataTable<TData, TValue = unknown>({
   const selectionCbRef = useRef(onRowSelectionChange);
   selectionCbRef.current = onRowSelectionChange;
   const [sorting, setSorting] = useState<SortingState>([]);
+  const [collapsedListGroups, setCollapsedListGroups] = useState<ReadonlySet<string>>(new Set());
   const sortingResetKeyRef = useRef(sortingResetKey);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
@@ -361,9 +372,11 @@ export function DataTable<TData, TValue = unknown>({
 
   // `initialState` của TanStack Table chỉ chạy ở lần mount. Đồng bộ page size
   // khi dữ liệu/API đến muộn để bảng chi tiết không bị giữ lại số dòng cũ.
+  // rowGrouping cần toàn bộ hàng trong một lần render để cấu trúc nhóm không bị cắt giữa trang.
+  const effectivePageSize = rowGrouping ? Math.max(data.length, pageSize) : pageSize;
   useEffect(() => {
-    table.setPageSize(pageSize);
-  }, [pageSize, table]);
+    table.setPageSize(effectivePageSize);
+  }, [effectivePageSize, table]);
 
   // Phát danh sách hàng đã chọn ra ngoài SAU khi state cập nhật (tránh lệch 1 nhịp)
   useEffect(() => {
@@ -424,7 +437,7 @@ export function DataTable<TData, TValue = unknown>({
 
   const totalRows = table.getRowCount();
   /** Pagination chỉ hiển thị khi đủ điều kiện — giữ đồng bộ với renderPagination. */
-  const showPaginationBar = showPagination && !loading && totalRows > 0;
+  const showPaginationBar = showPagination && !loading && totalRows > 0 && !rowGrouping;
   const pageIndex = table.getState().pagination.pageIndex;
   const pageSizeState = table.getState().pagination.pageSize;
   const startRow = totalRows === 0 ? 0 : pageIndex * pageSizeState + 1;
@@ -550,6 +563,55 @@ export function DataTable<TData, TValue = unknown>({
   );
 
   const renderList = () => {
+    // Gom nhóm hàng theo cụm khi có rowGrouping: sắp xếp lại theo thứ tự nhóm
+    // (sort của Array là stable nên thứ tự hiện tại giữ nguyên bên trong từng nhóm),
+    // hàng không thuộc nhóm nào xếp cuối cùng.
+    const listRows = table.getRowModel().rows;
+    let displayRows = listRows;
+    const listGroupCounts = new Map<string, number>();
+    if (rowGrouping) {
+      const groupOrderIndex = new Map(rowGrouping.groups.map((group, index) => [group.id, index]));
+      const orderOf = (row: (typeof listRows)[number]) => {
+        const groupId = rowGrouping.getGroupId(row.original);
+        if (groupId == null) return groupOrderIndex.size + 1;
+        return groupOrderIndex.get(groupId) ?? groupOrderIndex.size;
+      };
+      displayRows = [...listRows].sort((a, b) => orderOf(a) - orderOf(b));
+      for (const row of displayRows) {
+        const key = rowGrouping.getGroupId(row.original) ?? '__ungrouped__';
+        listGroupCounts.set(key, (listGroupCounts.get(key) ?? 0) + 1);
+      }
+    }
+    const toggleListGroup = (key: string) =>
+      setCollapsedListGroups((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    const renderListGroupHeader = (key: string) => {
+      const isCollapsed = collapsedListGroups.has(key);
+      const name = key === '__ungrouped__'
+        ? (rowGrouping?.ungroupedLabel ?? 'Chưa phân cụm')
+        : (rowGrouping?.groups.find((group) => group.id === key)?.name ?? key);
+      const count = listGroupCounts.get(key) ?? 0;
+      return (
+        <button
+          type="button"
+          aria-expanded={!isCollapsed}
+          onClick={() => toggleListGroup(key)}
+          className={cn(
+            'flex min-h-11 w-full cursor-pointer items-center gap-2 border-b border-border/40 px-4 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40',
+            isCollapsed ? 'bg-muted/40 hover:bg-muted/70' : 'bg-primary/[0.07] shadow-[inset_3px_0_0_0_var(--color-primary)] hover:bg-primary/10',
+          )}
+        >
+          <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', !isCollapsed && 'rotate-90 text-primary')} />
+          <span className={cn('text-sm font-semibold', isCollapsed ? 'text-foreground' : 'text-primary')}>{name}</span>
+          <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{count}{rowGrouping?.unitLabel ? ` ${rowGrouping.unitLabel}` : ''}</span>
+        </button>
+      );
+    };
+
     return (
       <>
         {/* Header nằm ngoài vùng cuộn ngang để sticky theo vùng cuộn trang. */}
@@ -676,100 +738,117 @@ export function DataTable<TData, TValue = unknown>({
           </div>
         ) : (
           <div>
-            {table.getRowModel().rows.map((row) => (
-              <div
-                key={row.id}
-                data-state={row.getIsSelected() ? 'selected' : undefined}
-                onDragOver={rowDragDrop ? (event) => {
-                  if (!dragRowId || dragRowId === row.id) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                  setDropIndicator((prev) => (prev?.rowId === row.id && prev.position === position ? prev : { rowId: row.id, position }));
-                } : undefined}
-                onDragLeave={rowDragDrop ? () => setDropIndicator((prev) => (prev?.rowId === row.id ? null : prev)) : undefined}
-                onDrop={rowDragDrop ? (event) => {
-                  event.preventDefault();
-                  if (dragRowId && dragRowId !== row.id && dropIndicator?.rowId === row.id) {
-                    rowDragDrop.onReorder(dragRowId, row.id, dropIndicator.position);
-                  }
-                  setDragRowId(null);
-                  setDropIndicator(null);
-                } : undefined}
-                onClick={enableRowSelection ? () => row.toggleSelected() : onRowClick ? () => onRowClick(row.original) : undefined}
-                onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row.original) : undefined}
-                className={cn(
-                  'relative z-0 grid items-center gap-0 border-b border-border/40 bg-card transition-colors duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-muted',
-                  !showPaginationBar && 'last:rounded-b-[calc(var(--radius)_-_1px)]',
-                  (enableRowSelection || onRowClick) && 'cursor-pointer',
-                  (row.getIsSelected() || row.id === selectedRowId) && 'bg-primary/10',
-                  dragRowId === row.id && 'opacity-50',
-                  dragRowId && dragRowId !== row.id && dropIndicator?.rowId !== row.id && 'opacity-75',
-                  dropIndicator?.rowId === row.id && 'bg-primary/[0.08]',
-                  dropIndicator?.rowId === row.id && (dropIndicator.position === 'before' ? 'shadow-[inset_0_3px_0_0_var(--color-primary)]' : 'shadow-[inset_0_-3px_0_0_var(--color-primary)]'),
-                )}
-                style={{ gridTemplateColumns: listGridTemplate }}
-              >
-                {rowDragDrop && (rowDragDrop.canDrag?.(row.original) ?? true) && (
-                  <span
-                    role="button"
-                    aria-label="Kéo để thay đổi thứ tự"
-                    title="Kéo để thay đổi thứ tự"
-                    draggable
-                    onDragStart={(event) => {
-                      event.stopPropagation();
-                      event.dataTransfer.effectAllowed = 'move';
-                      event.dataTransfer.setData('text/plain', row.id);
-                      const rowEl = (event.currentTarget as HTMLElement).parentElement;
-                      if (rowEl) event.dataTransfer.setDragImage(rowEl, 24, 22);
-                      setDragRowId(row.id);
-                    }}
-                    onDragEnd={() => { setDragRowId(null); setDropIndicator(null); }}
-                    onClick={(event) => event.stopPropagation()}
+            {displayRows.map((row, rowIndex) => {
+              let groupHeader: ReactNode = null;
+              let groupHidden = false;
+              if (rowGrouping) {
+                const groupKey = rowGrouping.getGroupId(row.original) ?? '__ungrouped__';
+                groupHidden = collapsedListGroups.has(groupKey);
+                const prevRow = rowIndex > 0 ? displayRows[rowIndex - 1] : null;
+                const prevKey = prevRow ? (rowGrouping.getGroupId(prevRow.original) ?? '__ungrouped__') : null;
+                if (groupKey !== prevKey) groupHeader = renderListGroupHeader(groupKey);
+              }
+              if (groupHidden && !groupHeader) return null;
+              return (
+                <Fragment key={row.id}>
+                  {groupHeader}
+                  {groupHidden ? null : (
+                  <div
+                    key={row.id}
+                    data-state={row.getIsSelected() ? 'selected' : undefined}
+                    onDragOver={rowDragDrop ? (event) => {
+                      if (!dragRowId || dragRowId === row.id) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                      setDropIndicator((prev) => (prev?.rowId === row.id && prev.position === position ? prev : { rowId: row.id, position }));
+                    } : undefined}
+                    onDragLeave={rowDragDrop ? () => setDropIndicator((prev) => (prev?.rowId === row.id ? null : prev)) : undefined}
+                    onDrop={rowDragDrop ? (event) => {
+                      event.preventDefault();
+                      if (dragRowId && dragRowId !== row.id && dropIndicator?.rowId === row.id) {
+                        rowDragDrop.onReorder(dragRowId, row.id, dropIndicator.position);
+                      }
+                      setDragRowId(null);
+                      setDropIndicator(null);
+                    } : undefined}
+                    onClick={enableRowSelection ? () => row.toggleSelected() : onRowClick ? () => onRowClick(row.original) : undefined}
+                    onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row.original) : undefined}
                     className={cn(
-                      'absolute left-1.5 top-1/2 z-10 -translate-y-1/2 cursor-grab rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing',
-                      dragRowId === row.id && 'cursor-grabbing text-primary',
+                      'relative z-0 grid items-center gap-0 border-b border-border/40 bg-card transition-colors duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-muted',
+                      !showPaginationBar && 'last:rounded-b-[calc(var(--radius)_-_1px)]',
+                      (enableRowSelection || onRowClick) && 'cursor-pointer',
+                      (row.getIsSelected() || row.id === selectedRowId) && 'bg-primary/10',
+                      dragRowId === row.id && 'opacity-50',
+                      dragRowId && dragRowId !== row.id && dropIndicator?.rowId !== row.id && 'opacity-75',
+                      dropIndicator?.rowId === row.id && 'bg-primary/[0.08]',
+                      dropIndicator?.rowId === row.id && (dropIndicator.position === 'before' ? 'shadow-[inset_0_3px_0_0_var(--color-primary)]' : 'shadow-[inset_0_-3px_0_0_var(--color-primary)]'),
                     )}
+                    style={{ gridTemplateColumns: listGridTemplate }}
                   >
-                    <GripVertical className="size-4" aria-hidden />
-                  </span>
-                )}
-                {row.getVisibleCells().map((cell, idx, arr) => {
-                  const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
-                  const alignClass = getAlignClass(meta?.align, idx === 0 ? 'left' : 'center');
-                  const list = meta?.list;
-                  const value = flexRender(cell.column.columnDef.cell, cell.getContext());
-                  const text = meta?.disableTooltip ? '' : extractCellText(value).trim();
-                  const isFirst = idx === 0;
+                    {rowDragDrop && (rowDragDrop.canDrag?.(row.original) ?? true) && (
+                      <span
+                        role="button"
+                        aria-label="Kéo để thay đổi thứ tự"
+                        title="Kéo để thay đổi thứ tự"
+                        draggable
+                        onDragStart={(event) => {
+                          event.stopPropagation();
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData('text/plain', row.id);
+                          const rowEl = (event.currentTarget as HTMLElement).parentElement;
+                          if (rowEl) event.dataTransfer.setDragImage(rowEl, 24, 22);
+                          setDragRowId(row.id);
+                        }}
+                        onDragEnd={() => { setDragRowId(null); setDropIndicator(null); }}
+                        onClick={(event) => event.stopPropagation()}
+                        className={cn(
+                          'absolute left-1.5 top-1/2 z-10 -translate-y-1/2 cursor-grab rounded p-0.5 text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground active:cursor-grabbing',
+                          dragRowId === row.id && 'cursor-grabbing text-primary',
+                        )}
+                      >
+                        <GripVertical className="size-4" aria-hidden />
+                      </span>
+                    )}
+                    {row.getVisibleCells().map((cell, idx, arr) => {
+                      const meta = cell.column.columnDef.meta as DataTableColumnMeta | undefined;
+                      const alignClass = getAlignClass(meta?.align, idx === 0 ? 'left' : 'center');
+                      const list = meta?.list;
+                      const value = flexRender(cell.column.columnDef.cell, cell.getContext());
+                      const text = meta?.disableTooltip ? '' : extractCellText(value).trim();
+                      const isFirst = idx === 0;
 
-                  return (
-                    <div
-                      key={cell.id}
-                      className={cn(
-                        'relative flex items-center min-w-0 h-11 px-4 box-border',
-                        isFirst && (rowDragDrop ? 'pl-8' : 'pl-5'),
-                        idx === arr.length - 1 && 'pr-5',
-                        alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'justify-end' : 'justify-start',
-                        meta?.className,
-                      )}
-                    >
-                      {text ? (
-                        <Tooltip>
-                          <TooltipTrigger render={<span className={cn('truncate text-[15px]', list?.valueClassName)} />}>{value}</TooltipTrigger>
-                          <TooltipContent className="max-w-80 whitespace-normal">{text}</TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        <span className={cn('truncate text-[15px]', list?.valueClassName)}>{value}</span>
-                      )}
-                      {idx < arr.length - 1 && (
-                        <span className="absolute right-0 top-0 h-full border-r border-primary/15" />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                      return (
+                        <div
+                          key={cell.id}
+                          className={cn(
+                            'relative flex items-center min-w-0 h-11 px-4 box-border',
+                            isFirst && (rowDragDrop ? 'pl-8' : 'pl-5'),
+                            idx === arr.length - 1 && 'pr-5',
+                            alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'justify-end' : 'justify-start',
+                            meta?.className,
+                          )}
+                        >
+                          {text ? (
+                            <Tooltip>
+                              <TooltipTrigger render={<span className={cn('truncate text-[15px]', list?.valueClassName)} />}>{value}</TooltipTrigger>
+                              <TooltipContent className="max-w-80 whitespace-normal">{text}</TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <span className={cn('truncate text-[15px]', list?.valueClassName)}>{value}</span>
+                          )}
+                          {idx < arr.length - 1 && (
+                            <span className="absolute right-0 top-0 h-full border-r border-primary/15" />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  )}
+                </Fragment>
+              );
+            })}
           </div>
         )}
 
