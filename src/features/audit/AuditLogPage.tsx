@@ -58,6 +58,7 @@ const fieldLabels: Record<string, string> = {
   MaxBonusPoint: 'Điểm thưởng tối đa',
   MaxBonusPointPerPeriod: 'Điểm thưởng tối đa trong kỳ',
   MaxBonusPointPerCriteria: 'Điểm thưởng tối đa trên tiêu chí con',
+  SortOrder: 'Thứ tự hiển thị',
   SnapshotMaxPoint: 'Điểm tối đa',
   SnapshotMaxBonusPoint: 'Điểm thưởng tối đa',
   OfficialReason: 'Lý do chính thức',
