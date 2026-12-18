@@ -192,8 +192,8 @@ export default function LoginPage() {
               <Star className="w-7 h-7 text-accent fill-accent" />
             </div>
             <div>
-              <p className="font-bold text-lg leading-tight">MTTQ Việt Nam</p>
-              <p className="text-xs text-white/70">Mặt trận Tổ quốc Việt Nam</p>
+              <p className="font-bold text-lg leading-tight">MTTQVN TP Đồng Nai</p>
+              <p className="text-xs text-white/70">Mặt trận Tổ quốc Việt Nam thành phố Đồng Nai</p>
             </div>
           </div>
 
@@ -218,7 +218,7 @@ export default function LoginPage() {
           {/* Footer */}
           <div className="flex items-center gap-2 text-xs text-white/60">
             <ShieldCheck className="w-4 h-4" />
-            <span>Hệ thống nội bộ — Cổng thông tin điện tử MTTQ Việt Nam</span>
+            <span>Hệ thống nội bộ — Cổng thông tin điện tử MTTQVN TP Đồng Nai</span>
           </div>
         </div>
       </div>
@@ -325,7 +325,7 @@ export default function LoginPage() {
             </form>
             {/* Footer note */}
             <p className="text-center text-xs text-muted-foreground">
-              © {new Date().getFullYear()} Uỷ ban Mặt trận Tổ quốc Việt Nam thành phố Đồng Nai
+              © {new Date().getFullYear()} Mặt trận Tổ quốc thành phố Đồng Nai
             </p>
           </div>
         </div>
