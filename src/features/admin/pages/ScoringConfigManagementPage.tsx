@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ColumnDef } from '@tanstack/react-table';
 import { PageHeader, DataTable, Button, FilterTextInput, FormDialog, ConfirmDialog } from '@/components/core';
@@ -111,6 +111,8 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selected, setSelected] = useState<ScoringConfigApi | null>(null);
+  // Cấu hình đang được kỳ thi đua dùng: lưu thay đổi phải xác nhận vì sẽ xếp loại lại kết quả.
+  const [pendingSave, setPendingSave] = useState<{ id: string; payload: NonNullable<ReturnType<typeof buildPayload>> } | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [levelErrors, setLevelErrors] = useState<LevelErrors>({});
 
@@ -269,14 +271,22 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
         e.preventDefault();
         const payload = buildPayload();
         if (!payload) return;
-        if (editOpen && selected) updateMutation.mutate({ id: selected.id, payload });
-        else createMutation.mutate(payload);
+        if (editOpen && selected) {
+          if (selected.usedByPeriodCount > 0) setPendingSave({ id: selected.id, payload });
+          else updateMutation.mutate({ id: selected.id, payload });
+        } else createMutation.mutate(payload);
       }}
       submitLabel={createMutation.isPending || updateMutation.isPending ? 'Đang lưu…' : 'Lưu'}
       submitDisabled={createMutation.isPending || updateMutation.isPending}
       cancelLabel="Đóng"
       size="max-w-3xl sm:max-w-3xl"
     >
+      {editOpen && selected && selected.usedByPeriodCount > 0 && (
+        <p role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+          <span>Cấu hình đang dùng cho {selected.usedByPeriodCount} kỳ thi đua. Thay đổi mức xếp loại sẽ xếp loại lại kết quả của các kỳ này.</span>
+        </p>
+      )}
       <div className="space-y-1.5">
         <Label htmlFor="sc-name">Tên cấu hình <span className="text-destructive">*</span></Label>
         <Input id="sc-name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="VD: Thang điểm chuẩn 2026" maxLength={200} />
@@ -388,7 +398,7 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
                   variant="destructive"
                   size="sm"
                   disabled={selected.usedByPeriodCount > 0}
-                  title={selected.usedByPeriodCount > 0 ? `Đang dùng bởi ${selected.usedByPeriodCount} kỳ thi đua` : undefined}
+                  disabledReason={selected.usedByPeriodCount > 0 ? `Đang dùng bởi ${selected.usedByPeriodCount} kỳ thi đua. Chỉ xóa được cấu hình chưa dùng.` : undefined}
                   onClick={() => setDeleteOpen(true)}
                 >
                   Xóa
@@ -402,6 +412,18 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
 
       {formDialog}
 
+      <ConfirmDialog
+        open={pendingSave !== null}
+        onOpenChange={(open) => { if (!open) setPendingSave(null); }}
+        title="Lưu thay đổi cấu hình đang dùng?"
+        description={`Cấu hình này đang dùng cho ${selected?.usedByPeriodCount ?? 0} kỳ thi đua. Kết quả xếp loại của các kỳ đó sẽ thay đổi theo mức mới. Thao tác này không thể hoàn tác.`}
+        confirmLabel="Xác nhận lưu"
+        variant="destructive"
+        onConfirm={() => {
+          if (pendingSave) updateMutation.mutate(pendingSave);
+          setPendingSave(null);
+        }}
+      />
       <ConfirmDialog
         open={deleteOpen && Boolean(selected)}
         onOpenChange={setDeleteOpen}

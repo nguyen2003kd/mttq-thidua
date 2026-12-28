@@ -57,6 +57,8 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selected, setSelected] = useState<PeriodApi | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  // Đổi trạng thái kỳ là thao tác riêng, có xác nhận nêu hệ quả (không đổi trong form).
+  const [statusAction, setStatusAction] = useState<PeriodStatusApi | null>(null);
 
   const periodsQuery = useQuery({
     queryKey: dataQueryKey(getGetApiV1PeriodsQueryKey(), { search: debouncedSearch, page: 1, pageSize: 100, sortBy: 'updatedAt', sortOrder: 'desc' }),
@@ -122,6 +124,26 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
       toast.success('Đã cập nhật kỳ thi đua');
       setSelected(updated);
       setEditOpen(false);
+      await invalidate();
+    },
+    onError: (e) => toast.error(getPeriodApiError(e)),
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({ period, status }: { period: PeriodApi; status: PeriodStatusApi }) =>
+      periodsApi.update(period.id, {
+        startYear: period.startYear,
+        endYear: period.endYear,
+        name: period.name,
+        status,
+        scoringConfigId: period.scoringConfigId ?? '',
+        maxBonusPointPerPeriod: period.maxBonusPointPerPeriod,
+        maxBonusPointPerCriteria: period.maxBonusPointPerCriteria,
+      }),
+    onSuccess: async (updated) => {
+      toast.success(updated.status === 'Closed' ? 'Đã kết thúc kỳ thi đua' : 'Đã mở lại kỳ thi đua');
+      setSelected(updated);
+      setStatusAction(null);
       await invalidate();
     },
     onError: (e) => toast.error(getPeriodApiError(e)),
@@ -212,6 +234,8 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
 
   // Cấu hình điểm thưởng chỉ chỉnh được khi kỳ còn Nháp — khớp ràng buộc của BE.
   const bonusLimitsLocked = editOpen && selected?.status !== 'Draft';
+  // Cấu hình điểm cũng chỉ đổi khi kỳ còn Nháp — khớp kiểm tra của BE.
+  const configLocked = editOpen && selected?.status !== 'Draft';
 
   const periodForm = (
     <>
@@ -233,6 +257,7 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
         <Label htmlFor="p-status">Trạng thái</Label>
         <Select
           value={form.status}
+          disabled={editOpen}
           onValueChange={(v) => setForm((f) => ({ ...f, status: (v ?? f.status) as PeriodStatusApi }))}
           itemToStringLabel={(status) => STATUS_LABELS[status as PeriodStatusApi] ?? 'Trạng thái kỳ thi đua'}
         >
@@ -243,11 +268,13 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
             {editOpen && <SelectItem value="Published">Đã công bố</SelectItem>}
           </SelectContent>
         </Select>
+        {editOpen && <p className="text-xs text-muted-foreground">Đổi trạng thái bằng nút Kết thúc kỳ hoặc Mở lại trên thanh công cụ.</p>}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="p-scoring-config">Cấu hình điểm <span className="text-destructive">*</span></Label>
         <Select
           value={form.scoringConfigId}
+          disabled={configLocked}
           onValueChange={(v) => setForm((f) => ({ ...f, scoringConfigId: v ?? '' }))}
           itemToStringLabel={(id) => scoringConfigs.find((config) => config.id === id)?.name ?? 'Cấu hình điểm'}
         >
@@ -258,7 +285,11 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">Kỳ sẽ xếp loại kết quả theo các mức điểm của cấu hình này.</p>
+        <p className="text-xs text-muted-foreground">
+          {configLocked
+            ? 'Cấu hình điểm chỉ đổi được khi kỳ thi đua còn ở trạng thái Nháp.'
+            : 'Kỳ sẽ xếp loại kết quả theo các mức điểm của cấu hình này.'}
+        </p>
       </div>
       <div className="grid items-end gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -331,6 +362,12 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
                 <Button variant="edit" size="sm" onClick={() => openEdit(selected)}>
                   Chỉnh sửa
                 </Button>
+                {selected.status === 'Active' && (
+                  <Button variant="outline" size="sm" onClick={() => setStatusAction('Closed')}>Kết thúc kỳ</Button>
+                )}
+                {selected.status === 'Closed' && (
+                  <Button variant="outline" size="sm" onClick={() => setStatusAction('Active')}>Mở lại kỳ</Button>
+                )}
                 <Button
                   variant="destructive"
                   size="sm"
@@ -373,6 +410,17 @@ export default function PeriodManagementPage({ embedded = false }: { embedded?: 
         {periodForm}
       </FormDialog>
 
+      <ConfirmDialog
+        open={statusAction !== null && Boolean(selected)}
+        onOpenChange={(open) => { if (!open) setStatusAction(null); }}
+        title={statusAction === 'Closed' ? 'Kết thúc kỳ thi đua?' : 'Mở lại kỳ thi đua?'}
+        description={statusAction === 'Closed'
+          ? `Kỳ ${selected?.name ?? ''} sẽ chuyển sang Đã kết thúc và không còn ở trạng thái Đang áp dụng. Hệ thống chỉ dùng kỳ Đang áp dụng để áp dụng nhóm tiêu chí cho địa phương.`
+          : `Kỳ ${selected?.name ?? ''} sẽ quay lại trạng thái Đang áp dụng và được dùng để áp dụng nhóm tiêu chí cho địa phương.`}
+        confirmLabel={statusAction === 'Closed' ? 'Kết thúc kỳ' : 'Mở lại kỳ'}
+        variant={statusAction === 'Closed' ? 'destructive' : 'default'}
+        onConfirm={() => { if (selected && statusAction) statusMutation.mutate({ period: selected, status: statusAction }); }}
+      />
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

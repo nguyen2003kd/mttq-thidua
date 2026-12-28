@@ -32,7 +32,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
-import { Button, EmptyState, FilePreviewDialog, FileUpload, FilterDropdown, FilterSelect, FormDialog, PageHeader, PageLoading, PeriodSelect, TableColumnVisibility, TruncatedText } from '@/components/core';
+import { Button, EmptyState, FilePreviewDialog, FileUpload, FilterDropdown, FilterSelect, FormDialog, PageHeader, PageLoading, PeriodSelect, TableColumnVisibility, TruncatedText, ConfirmDialog } from '@/components/core';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -1575,6 +1575,31 @@ function ScoreEditDialog({
   );
 }
 
+function formatPoint(value: number | null | undefined) {
+  if (value == null || Number.isNaN(value)) return '—';
+  return value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+}
+
+function ClampedText({ text }: { text: string | null | undefined }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!text) return <>—</>;
+  const isLong = text.length > 160 || text.split('\n').length > 4;
+  return (
+    <div className="min-w-0">
+      <p className={cn('whitespace-pre-wrap', isLong && !expanded && 'line-clamp-4')}>{text}</p>
+      {isLong && (
+        <button
+          type="button"
+          className="mt-1 text-xs font-medium text-primary hover:underline"
+          onClick={(event) => { event.stopPropagation(); setExpanded((v) => !v); }}
+        >
+          {expanded ? 'Thu gọn' : 'Xem thêm'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', embeddedDetail }: SpecialistReviewPageProps) {
   const routeParams = useParams<{ diaPhuongId?: string; nhomTieuChiId?: string }>();
   const diaPhuongId = embeddedDetail?.localityId ?? routeParams.diaPhuongId;
@@ -1910,6 +1935,14 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
 
   // Local state cho điểm chuyên viên chấm (đè lên dữ liệu API)
   const [scoreOverrides, setScoreOverrides] = useState<Map<string, Partial<SpecialistCriteriaItem>>>(new Map());
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const hasUnsavedScores = scoreOverrides.size > 0;
+  useEffect(() => {
+    if (!hasUnsavedScores) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedScores]);
   const [pendingScoreAttachments, setPendingScoreAttachments] = useState<Map<string, File>>(new Map());
 
   useEffect(() => {
@@ -2910,6 +2943,12 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     }
   };
 
+  const groupBackPath = district ? withGroupPeriodFilter(`${basePath}/${district.localityId}`) : withGroupPeriodFilter(basePath);
+  const requestLeaveDetail = () => {
+    if (hasUnsavedScores) setLeaveConfirmOpen(true);
+    else navigate(groupBackPath);
+  };
+
   return (
     <div className="space-y-5 pb-6">
       {!isEmbedded && (
@@ -2945,13 +2984,13 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           </div>
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Điểm chuyên viên</p>
-            <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{specialistScore}<span className="text-sm font-normal text-success"> / {maximumScore}</span></p>
+            <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{formatPoint(specialistScore)}<span className="text-sm font-normal text-success"> / {formatPoint(maximumScore)}</span></p>
           </div>
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Điểm thưởng</p>
             <p className="mt-1 text-base font-semibold tabular-nums text-foreground">
-              {periodBonusUsed ?? '—'}
-              <span className="text-sm font-normal text-success"> / {periodBonusLimit ?? '—'}</span>
+              {periodBonusUsed == null ? '—' : formatPoint(periodBonusUsed)}
+              <span className="text-sm font-normal text-success"> / {periodBonusLimit == null ? '—' : formatPoint(periodBonusLimit)}</span>
             </p>
           </div>
         </div>
@@ -3022,23 +3061,11 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
             )}
             {/* Reviewer không chấm điểm (canEdit=false) nhưng vẫn được thêm tiêu chí bổ sung khi hồ sơ đang ở bước của mình. */}
             <Button variant="success" onClick={openSupplementaryDialog} disabled={supplementaryAddLocked} disabledReason={supplementaryAddLocked ? specialistLockReason : undefined}><FilePlus2 className="size-4" />Thêm tiêu chí bổ sung</Button>
-            <Button variant="outline" className="border-warning/60 text-warning-foreground hover:bg-warning/10 hover:text-warning-foreground sm:col-span-2 lg:col-span-1" disabled={specialistRevisionLocked || selectedSubmissionDetailQuery.isLoading} disabledReason={specialistRevisionLocked ? specialistLockReason : selectedSubmissionDetailQuery.isLoading ? 'Đang tải chi tiết hồ sơ.' : undefined} onClick={() => setRevisionOpen(true)}>
-              <AlertCircle className="size-4 text-warning" />Yêu cầu chỉnh sửa
-            </Button>
             {scoringRole === 'SPECIALIST' && (
               <Button variant="outline" className="border-info/60 text-info-foreground hover:bg-info/10 hover:text-info-foreground sm:col-span-2 lg:col-span-1" disabled={!selectedGroupDetailQuery.data?.deadline} disabledReason={!selectedGroupDetailQuery.data?.deadline ? 'Nhóm tiêu chí chưa có hạn nộp.' : undefined} onClick={() => setExtensionOpen(true)}>
                 <CalendarClock className="size-4" />Gia hạn nộp
               </Button>
             )}
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row lg:w-auto">
-            {specialistPermissions.canEdit && (
-              <Button variant="default" onClick={() => void saveDraftScores()} disabled={savingDraft || specialistActionsLocked} disabledReason={specialistActionsLocked ? specialistLockReason : undefined}><Save className="size-4" />{savingDraft ? 'Đang lưu' : 'Lưu nháp'}</Button>
-            )}
-            <Button className="w-full lg:w-auto" onClick={openForwardDialog} disabled={approving || specialistApproveLocked || scoredItems.length === 0 || hasMissingApprovalScore} disabledReason={approvalDisabledReason}>
-              {scoringRole === 'SPECIALIST' ? <CheckCircle2 className="size-4" /> : <Send className="size-4" />}
-              {approving ? 'Đang duyệt…' : scoringRole === 'SPECIALIST' ? 'Duyệt' : specialistPermissions.forwardLabel}
-            </Button>
           </div>
         </div>
         <div className="hidden overflow-hidden bg-primary xl:block">
@@ -3155,7 +3182,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                     <EvidenceInlineList files={item.evidenceFiles} onPreview={openEvidencePreview} />
                   </TableCell>
                   <TableCell className="whitespace-normal border-r border-primary/15 px-4 py-5"><ProposedScoreSummary item={item} /></TableCell>
-                  <TableCell className="whitespace-normal border-r border-primary/15 px-4 py-5 text-sm leading-6 text-muted-foreground">{item.explanation || '—'}</TableCell>
+                  <TableCell className="whitespace-normal border-r border-primary/15 px-4 py-5 text-sm leading-6 text-muted-foreground"><ClampedText text={item.explanation} /></TableCell>
                   <TableCell className="whitespace-normal border-r border-primary/15 px-4 py-5" onClick={(event) => event.stopPropagation()}>
                     {item.isAddedBySpecialist ? (
                       <p className="text-sm text-muted-foreground">—</p>
@@ -3234,7 +3261,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                   </div>
                   <div>
                     <h4 className="text-xs font-semibold text-foreground">Nội dung diễn giải</h4>
-                    <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.explanation || '—'}</p>
+                    <div className="mt-2"><ClampedText text={item.explanation} /></div>
                   </div>
                   {(specialistRevisionNotes.length > 0 || leaderRevisionNotes.length > 0) && (
                     <dl className="divide-y divide-border overflow-hidden rounded-md border border-border">
@@ -3305,6 +3332,23 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           })}
           {displayGroup.items.length === 0 && <p className="px-4 py-12 text-center text-sm text-muted-foreground">Nhóm này chưa có tiêu chí con.</p>}
         </div>
+        <div className="sticky bottom-0 z-30 flex flex-col gap-2 border-t border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={requestLeaveDetail}>Đóng</Button>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            <Button variant="outline" className="border-warning/60 text-warning-foreground hover:bg-warning/10 hover:text-warning-foreground" disabled={specialistRevisionLocked || selectedSubmissionDetailQuery.isLoading} disabledReason={specialistRevisionLocked ? specialistLockReason : selectedSubmissionDetailQuery.isLoading ? 'Đang tải chi tiết hồ sơ.' : undefined} onClick={() => setRevisionOpen(true)}>
+              <AlertCircle className="size-4 text-warning" />Yêu cầu chỉnh sửa
+            </Button>
+            {specialistPermissions.canEdit && (
+              <Button variant="default" onClick={() => void saveDraftScores()} disabled={savingDraft || specialistActionsLocked} disabledReason={specialistActionsLocked ? specialistLockReason : undefined}><Save className="size-4" />{savingDraft ? 'Đang lưu' : 'Lưu nháp'}</Button>
+            )}
+            <Button onClick={openForwardDialog} disabled={approving || specialistApproveLocked || scoredItems.length === 0 || hasMissingApprovalScore} disabledReason={approvalDisabledReason}>
+              {scoringRole === 'SPECIALIST' ? <CheckCircle2 className="size-4" /> : <Send className="size-4" />}
+              {approving ? 'Đang duyệt…' : scoringRole === 'SPECIALIST' ? 'Duyệt' : specialistPermissions.forwardLabel}
+            </Button>
+          </div>
+        </div>
       </div>
 
       {selectedSubmission && (
@@ -3320,6 +3364,15 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           }))}
         />
       )}
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        onOpenChange={setLeaveConfirmOpen}
+        title="Đóng khi chưa lưu?"
+        description="Điểm chấm đã thay đổi nhưng chưa được lưu nháp. Nếu đóng bây giờ, các thay đổi này sẽ mất."
+        confirmLabel="Đóng không lưu"
+        onConfirm={() => { setLeaveConfirmOpen(false); navigate(groupBackPath); }}
+      />
 
       <SupplementaryDialog
         open={supplementaryOpen}

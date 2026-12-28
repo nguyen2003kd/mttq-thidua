@@ -327,11 +327,14 @@ export function DataTable<TData, TValue = unknown>({
         />
       ),
       cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label="Chọn hàng"
-        />
+        // Checkbox chỉ đổi lựa chọn; không để click bubble lên hàng (hàng có thể mở chi tiết).
+        <span className="inline-flex" onClick={(e) => e.stopPropagation()}>
+          <Checkbox
+            checked={row.getIsSelected()}
+            onCheckedChange={(value) => row.toggleSelected(!!value)}
+            aria-label="Chọn hàng"
+          />
+        </span>
       ),
       enableSorting: false,
       enableHiding: false,
@@ -773,7 +776,7 @@ export function DataTable<TData, TValue = unknown>({
                       setDragRowId(null);
                       setDropIndicator(null);
                     } : undefined}
-                    onClick={enableRowSelection ? () => row.toggleSelected() : onRowClick ? () => onRowClick(row.original) : undefined}
+                    onClick={onRowClick ? () => onRowClick(row.original) : enableRowSelection ? () => row.toggleSelected() : undefined}
                     onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row.original) : undefined}
                     className={cn(
                       'relative z-0 grid items-center gap-0 border-b border-border/40 bg-card transition-colors duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:bg-muted',
@@ -1026,10 +1029,10 @@ export function DataTable<TData, TValue = unknown>({
                       key={row.id}
                       data-state={selected ? 'selected' : undefined}
                       onClick={
-                        enableRowSelection
-                          ? () => row.toggleSelected()
-                          : onRowClick
+                        onRowClick
                           ? () => onRowClick(row.original)
+                          : enableRowSelection
+                          ? () => row.toggleSelected()
                           : undefined
                       }
                       onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row.original) : undefined}
