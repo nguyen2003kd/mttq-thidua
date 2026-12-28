@@ -35,10 +35,11 @@ const toItem = (criterion: CriteriaApi, order: number): CriteriaItem => ({
 interface EditorProps {
   open: boolean; onOpenChange: (open: boolean) => void; item: CriteriaItem | null; readonly?: boolean;
   parentDeadline?: string | null;
+  groupApplied?: boolean;
   onSave: (value: Omit<CriteriaItem, 'id' | 'order' | 'updatedAt'>) => void; saving: boolean;
 }
 
-function CriteriaItemDialog({ open, onOpenChange, item, readonly = false, parentDeadline, onSave, saving }: EditorProps) {
+function CriteriaItemDialog({ open, onOpenChange, item, readonly = false, parentDeadline, groupApplied = false, onSave, saving }: EditorProps) {
   const [name, setName] = useState(''); const [score, setScore] = useState('');
   const [deadline, setDeadline] = useState(''); const [note, setNote] = useState(''); const [error, setError] = useState('');
   const parentDeadlineInput = toDateTimeInput(parentDeadline);
@@ -54,9 +55,9 @@ function CriteriaItemDialog({ open, onOpenChange, item, readonly = false, parent
     }
     onSave({ name: name.trim(), maxScore, deadline: deadline || undefined, note: note.trim() || undefined });
   };
-  return <FormDialog open={open} onOpenChange={onOpenChange} title={readonly ? 'Xem tiêu chí con' : item ? 'Sửa tiêu chí con' : 'Thêm mới tiêu chí con'} description="Nhập thông tin tiêu chí con." onSubmit={submit} submitLabel={readonly ? 'Đóng' : 'Lưu'} cancelLabel="Đóng" hideCancel={readonly} submitDisabled={saving}>
+  return <FormDialog open={open} onOpenChange={onOpenChange} title={readonly ? 'Xem tiêu chí con' : item ? 'Sửa tiêu chí con' : 'Thêm mới tiêu chí con'} description={groupApplied && item && !readonly ? 'Nhóm đã áp dụng: mọi thay đổi được ghi vào lịch sử và thông báo tới tất cả địa phương đang áp dụng.' : 'Nhập thông tin tiêu chí con.'} onSubmit={submit} submitLabel={readonly ? 'Đóng' : 'Lưu'} cancelLabel="Đóng" hideCancel={readonly} submitDisabled={saving}>
     <div className="space-y-1.5"><Label htmlFor="child-name">Nội dung <span className="text-destructive">★</span></Label><Input id="child-name" value={name} onChange={(event) => setName(event.target.value)} disabled={readonly || saving} /></div>
-    <div className="space-y-1.5"><Label htmlFor="child-score">Điểm chuẩn <span className="text-destructive">★</span></Label><Input id="child-score" type="number" min={0} step="0.25" value={score} onChange={(event) => setScore(event.target.value)} disabled={readonly || saving} /><p className="text-xs text-muted-foreground">Điểm thưởng tối đa trên mỗi tiêu chí con do kỳ thi đua quy định.</p></div>
+    <div className="space-y-1.5"><Label htmlFor="child-score">Điểm chuẩn <span className="text-destructive">★</span></Label><Input id="child-score" type="number" min={0} step="any" value={score} onChange={(event) => setScore(event.target.value)} disabled={readonly || saving} /><p className="text-xs text-muted-foreground">Điểm thưởng tối đa trên mỗi tiêu chí con do kỳ thi đua quy định.</p></div>
     <div className="space-y-1.5"><Label htmlFor="child-deadline">Hạn nộp</Label><Input id="child-deadline" type="datetime-local" min={getCurrentLocalDateTime()} max={parentDeadlineInput || undefined} value={deadline} onChange={(event) => setDeadline(event.target.value)} disabled={readonly || saving} /><p className="text-xs text-muted-foreground">Không được quá hạn nộp của tiêu chí cha{parentDeadlineInput ? ` (${parentDeadlineInput.replace('T', ' ')})` : ''}.</p></div>
     <div className="space-y-1.5"><Label htmlFor="child-note">Ghi chú</Label><Textarea id="child-note" rows={3} value={note} onChange={(event) => setNote(event.target.value)} disabled={readonly || saving} /></div>
     {error && <p role="alert" className="flex items-center gap-1.5 text-sm font-medium text-destructive"><AlertTriangle className="size-4 shrink-0" />{error}</p>}
@@ -312,7 +313,7 @@ export default function CriteriaChildrenPage() {
           : { title: 'Chưa có tiêu chí con', description: 'Thêm tiêu chí con đầu tiên cho nhóm tiêu chí này.' }}
       />
     </div>
-    <CriteriaItemDialog open={!!editor} onOpenChange={(open) => { if (!open) setEditor(null); }} item={editor?.item ?? null} readonly={editor?.readonly} parentDeadline={group.deadline} onSave={saveItem} saving={saving} />
+    <CriteriaItemDialog open={!!editor} onOpenChange={(open) => { if (!open) setEditor(null); }} item={editor?.item ?? null} readonly={editor?.readonly} parentDeadline={group.deadline} groupApplied={group.status === 'Applied'} onSave={saveItem} saving={saving} />
     <ConfirmDialog
       open={deleteOpen}
       onOpenChange={setDeleteOpen}

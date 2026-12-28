@@ -132,6 +132,8 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
   const currentRole = useAuthStore((s) => s.user?.role);
   const canManageAccounts = ['ADMIN', 'SYSTEM_ADMIN'].includes(currentRole ?? '');
   const canCreateAccounts = canManageAccounts || currentRole === 'SPECIALIST';
+  // Quyết định: ADMIN và SPECIALIST được đặt lại mật khẩu (khớp CanManageDepartments phía server).
+  const canResetPassword = canManageAccounts || currentRole === 'SPECIALIST';
   // ADMIN/SYSTEM_ADMIN xem tài khoản của tất cả vai trò; SPECIALIST chỉ xem tài khoản chấm (như cũ).
   const showAllRoles = canManageAccounts;
   const {
@@ -197,6 +199,7 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
   const [resetOpen, setResetOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selected, setSelected] = useState<ManagedUser | null>(null);
+  const [viewOpen, setViewOpen] = useState(false);
 
   const [fEmail, setFEmail] = useState('');
   const [fUsername, setFUsername] = useState('');
@@ -224,6 +227,12 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
     setEStatus(u.status || 'Active');
     setEDepartment(u.departmentId ?? '');
     setEditOpen(true);
+  };
+
+  // Bấm dòng = xem chi tiết (chỉ đọc). Chọn để thao tác dùng checkbox.
+  const openView = (u: ManagedUser) => {
+    setSelected(u);
+    setViewOpen(true);
   };
 
   const handleCreate = (e: React.FormEvent) => {
@@ -354,6 +363,7 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
         className="pb-3 border-b-0"
       />}
 
+      <p className="mb-2 text-xs text-muted-foreground">Bấm vào dòng để xem chi tiết. Tick ô vuông để chọn tài khoản và thao tác.</p>
       <DataTable
         data={users}
         columns={columns}
@@ -361,7 +371,10 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
         getRowId={(row) => row.id}
         loading={usersQuery.isLoading}
         pageSize={10}
-        onRowClick={(row) => openEdit(row)}
+        enableRowSelection
+        onRowSelectionChange={(rows) => setSelected(rows.length === 1 ? rows[0] : null)}
+        onRowClick={(row) => openView(row)}
+        selectedRowId={selected?.id}
         filters={
           <div className="flex flex-wrap items-center gap-2">
             <Input
@@ -404,6 +417,27 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
           ) : undefined
         }
       />
+
+      {/* Xem chi tiết (chỉ đọc) */}
+      <FormDialog
+        open={viewOpen}
+        onOpenChange={setViewOpen}
+        title="Chi tiết tài khoản"
+        description="Thông tin tài khoản ở chế độ chỉ xem."
+        onSubmit={(e) => e.preventDefault()}
+        hideSubmit
+        cancelLabel="Đóng"
+      >
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          <dt className="text-muted-foreground">Họ tên</dt><dd className="font-medium">{selected?.fullName || '—'}</dd>
+          <dt className="text-muted-foreground">Email</dt><dd className="break-all">{selected?.email || '—'}</dd>
+          <dt className="text-muted-foreground">Tên đăng nhập</dt><dd>{selected?.username || '—'}</dd>
+          <dt className="text-muted-foreground">Số điện thoại</dt><dd>{selected?.phone || '—'}</dd>
+          <dt className="text-muted-foreground">Vai trò</dt><dd>{selected?.roles?.map((r) => roleLabel(r)).join(', ') || '—'}</dd>
+          <dt className="text-muted-foreground">Ban xử lý</dt><dd>{selected?.departmentName || '—'}</dd>
+          <dt className="text-muted-foreground">Trạng thái</dt><dd>{statusLabels[selected?.status ?? ''] ?? selected?.status ?? '—'}</dd>
+        </dl>
+      </FormDialog>
 
       {/* Tạo tài khoản */}
       <FormDialog
@@ -579,14 +613,23 @@ export default function UserManagementPage({ embedded = false }: { embedded?: bo
       />
 
       {/* Actions row cho dòng được chọn */}
-      {canManageAccounts && selected && !deleteOpen && !resetOpen && !editOpen && !createOpen && (
-        <div className="mt-3 flex items-center gap-2">
-          <Button variant="warning" size="sm" onClick={() => { setResetPassword(''); setResetOpen(true); }}>
-            <KeyRound className="h-3.5 w-3.5" /> Đặt lại mật khẩu
-          </Button>
-          <Button variant="destructive" size="sm" onClick={() => setDeleteOpen(true)}>
-            <Trash2 className="h-3.5 w-3.5" /> Xóa
-          </Button>
+      {/* Thanh thao tác theo lựa chọn: chỉ khi đúng 1 tài khoản được tick */}
+      {selected && !deleteOpen && !resetOpen && !editOpen && !createOpen && !viewOpen && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
+          <span className="mr-2 text-sm text-muted-foreground">Đã chọn: <span className="font-medium text-foreground">{selected.email}</span></span>
+          <Button variant="outline" size="sm" onClick={() => openEdit(selected)}>Chỉnh sửa</Button>
+          {canResetPassword && (
+            <Button variant="warning" size="sm" onClick={() => { setResetPassword(''); setResetOpen(true); }}>
+              <KeyRound className="h-3.5 w-3.5" /> Đặt lại mật khẩu
+            </Button>
+          )}
+          {canManageAccounts && (
+            <div className="ml-auto">
+              <Button variant="destructive" size="sm" onClick={() => setDeleteOpen(true)}>
+                <Trash2 className="h-3.5 w-3.5" /> Xóa tài khoản
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

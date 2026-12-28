@@ -775,10 +775,13 @@ export default function CriteriaListPage() {
           {importedCriteria && !importSelectedPeriod && (
             <p className="text-xs text-muted-foreground">Chọn kỳ thi đua để xem giới hạn điểm thưởng áp dụng cho các tiêu chí con.</p>
           )}
+          {isAppliedEdit && (
+            <p id="criteria-total-score-hint" className="text-xs text-muted-foreground">Nhóm đã áp dụng: không sửa được tên nhóm và tổng điểm. Muốn đổi, phải tạo nhóm mới.</p>
+          )}
           <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_200px]">
             <div className="space-y-1.5">
               <Label htmlFor="criteria-name" className="text-[13.5px] font-semibold">Nhóm tiêu chí <span className="text-destructive">*</span></Label>
-              <Input id="criteria-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nhập tên nhóm tiêu chí" className="h-11 bg-muted" />
+              <Input id="criteria-name" value={name} disabled={isAppliedEdit} onChange={(e) => setName(e.target.value)} placeholder="Nhập tên nhóm tiêu chí" className="h-11 bg-muted" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="criteria-total-score" className="text-[13.5px] font-semibold">Tổng điểm <span className="text-destructive">*</span></Label>
@@ -788,7 +791,9 @@ export default function CriteriaListPage() {
                   type="text"
                   inputMode="decimal"
                   value={totalScore}
-                  readOnly={!!importedCriteria}
+                  readOnly={!!importedCriteria || isAppliedEdit}
+                  disabled={isAppliedEdit}
+                  aria-describedby={isAppliedEdit ? 'criteria-total-score-hint' : undefined}
                   onChange={(e) => setTotalScore(e.target.value.replace(/[^0-9.]/g, ''))}
                   placeholder="VD: 100"
                   className="h-11 border-0 bg-transparent pr-14 text-right tabular-nums focus-visible:ring-0"
