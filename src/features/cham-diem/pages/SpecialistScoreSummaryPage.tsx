@@ -2,16 +2,22 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getGetApiV1SubmissionsQueryKey, getGetApiV1SubmissionsIdQueryKey } from '@/api/endpoints/submissions';
 import { getGetApiV1PeriodsQueryKey } from '@/api/endpoints/periods';
+import { getGetApiV1ResultPublicationsOverviewQueryKey } from '@/api/endpoints/result-publications';
 import { apiQueryKey, dataQueryKey } from '@/api/mutator/query-keys';
 import {
-  Award,
+  AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  ChevronsUpDown,
+  Columns3,
   Download,
   Eye,
+  Info,
   Search,
+  SlidersHorizontal,
   Trophy,
 } from "lucide-react";
 import { Button, EmptyState, FilterSelect, PageHeader, PageLoading } from "@/components/core";
@@ -31,6 +37,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -38,7 +55,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import {
   isRealSubmission,
   specialistApi,
@@ -78,15 +95,6 @@ interface LocalityScoreSummary extends ScoreTotals {
 }
 
 const UNASSIGNED_CLUSTER_ID = "__unassigned__";
-
-const SCORE_SUMMARY_SORT_OPTIONS: TableSortOption[] = [
-  { value: 'proposedScore-desc', label: 'Điểm địa phương cao nhất', sort: { column: 'proposedScore', direction: 'desc' } },
-  { value: 'proposedBonus-desc', label: 'Điểm thưởng địa phương cao nhất', sort: { column: 'proposedBonus', direction: 'desc' } },
-  { value: 'provinceScore-desc', label: 'Điểm thành phố cao nhất', sort: { column: 'provinceScore', direction: 'desc' } },
-  { value: 'provinceBonus-desc', label: 'Điểm thưởng thành phố cao nhất', sort: { column: 'provinceBonus', direction: 'desc' } },
-  { value: 'proposedTotal-desc', label: 'Tổng điểm địa phương cao nhất', sort: { column: 'proposedTotal', direction: 'desc' } },
-  { value: 'provinceTotal-desc', label: 'Tổng điểm thành phố cao nhất', sort: { column: 'provinceTotal', direction: 'desc' } },
-];
 
 const SCORE_DETAIL_SORT_OPTIONS: TableSortOption[] = [
   { value: 'proposed-desc', label: 'Điểm địa phương cao nhất', sort: { column: 'proposed', direction: 'desc' } },
@@ -155,10 +163,92 @@ function getTotals(submissions: SubmissionApi[]): ScoreTotals {
 
 function formatScore(value: number | null) {
   if (value === null) return "—";
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(
+  return new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
     value,
   );
 }
+
+function formatLegendPoint(value: number) {
+  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(value);
+}
+
+function formatLegendRange(config: EmulationClassificationConfig, index: number) {
+  const min = formatLegendPoint(config.minPoint);
+  const max = formatLegendPoint(config.maxPoint);
+  if (config.minPoint <= 0) return `< ${max}`;
+  if (index === 0 && config.includeMax) return `${config.includeMin ? "≥" : ">"} ${min}`;
+  return `${config.includeMin ? min : `> ${min}`} - ${config.includeMax ? max : `<${max}`}`;
+}
+
+function normalizeSearchText(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const CLASSIFICATION_PALETTE = [
+  { bar: "bg-[#2E9D5B]", badge: "border-transparent bg-[#E5F4EA] text-[#0F6B3E] hover:bg-[#E5F4EA]" },
+  { bar: "bg-[#2F7FD0]", badge: "border-transparent bg-[#E6F0FB] text-[#0B6FA4] hover:bg-[#E6F0FB]" },
+  { bar: "bg-[#E89E2E]", badge: "border-transparent bg-[#FDF0E2] text-[#B8640E] hover:bg-[#FDF0E2]" },
+  { bar: "bg-[#B4BBC2]", badge: "border-transparent bg-[#F1F3F5] text-[#5F6B7A] hover:bg-[#F1F3F5]" },
+];
+
+function getClassificationPalette(index: number) {
+  return CLASSIFICATION_PALETTE[index] ?? CLASSIFICATION_PALETTE[3];
+}
+
+type SummaryColumnId =
+  | "proposedScore"
+  | "proposedBonus"
+  | "proposedTotal"
+  | "provinceScore"
+  | "provinceBonus"
+  | "provinceTotal"
+  | "classification";
+
+interface SummaryColumnDef {
+  id: SummaryColumnId;
+  label: string;
+  header: string;
+  group: "proposed" | "province" | "classification";
+  sortColumn?: string;
+}
+
+const SUMMARY_COLUMNS: readonly SummaryColumnDef[] = [
+  { id: "proposedScore", label: "Điểm chấm địa phương", header: "Điểm chấm", group: "proposed", sortColumn: "proposedScore" },
+  { id: "proposedBonus", label: "Điểm thưởng địa phương", header: "Điểm thưởng", group: "proposed", sortColumn: "proposedBonus" },
+  { id: "proposedTotal", label: "Tổng điểm địa phương", header: "Tổng", group: "proposed", sortColumn: "proposedTotal" },
+  { id: "provinceScore", label: "Điểm chấm thành phố", header: "Điểm chấm", group: "province", sortColumn: "provinceScore" },
+  { id: "provinceBonus", label: "Điểm thưởng thành phố", header: "Điểm thưởng", group: "province", sortColumn: "provinceBonus" },
+  { id: "provinceTotal", label: "Tổng điểm thành phố", header: "Tổng", group: "province", sortColumn: "provinceTotal" },
+  { id: "classification", label: "Xếp loại", header: "Xếp loại", group: "classification" },
+];
+
+function getSummaryScore(row: LocalityScoreSummary, column: SummaryColumnId) {
+  switch (column) {
+    case "proposedScore":
+      return row.submissions.length > 0 ? row.proposedScore : null;
+    case "proposedBonus":
+      return row.submissions.length > 0 ? row.proposedBonus : null;
+    case "proposedTotal":
+      return row.submissions.length > 0 ? row.proposedTotal : null;
+    case "provinceScore":
+      return row.hasProvinceScore ? row.provinceScore : null;
+    case "provinceBonus":
+      return row.hasProvinceScore ? row.provinceBonus : null;
+    case "provinceTotal":
+      return row.provinceTotal;
+    default:
+      return null;
+  }
+}
+
+const RANK_COLORS = ["bg-[#A8683A]", "bg-[#7F8A94]", "bg-[#B5723E]"];
 
 /** Chỉ hồ sơ đã qua bước Chuyên viên phụ trách thi đua khen thưởng duyệt mới được tính vào bảng tổng hợp. */
 const SUMMARY_STAGES: readonly SubmissionStage[] = ["SpecialistApproved", "ReviewerApproved"];
@@ -336,7 +426,6 @@ function LocalityCriteriaDialog({
     setSelectedSubmissionId(null);
     onClose();
   };
-
   const selectGroup = (submissionId: string) => {
     setSelectedSubmissionId(submissionId);
   };
@@ -459,48 +548,103 @@ function getDistribution(
   return classifications.map((config) => ({ config, count: counts.get(config.code) ?? 0 }));
 }
 
-function ResultSummary({
+function DistributionRow({
   label,
   distribution,
-  emphasized = false,
 }: {
   label: string;
   distribution: { config: EmulationClassificationConfig; count: number }[];
-  emphasized?: boolean;
 }) {
-  const borderColors = ["border-success", "border-accent", "border-info", "border-muted-foreground/50"];
+  const total = distribution.reduce((sum, item) => sum + item.count, 0);
+  const ariaLabel = `${label}: ${distribution.map((item) => `${item.config.name} ${item.count}`).join(", ")}`;
   return (
-    <div
+    <div className="flex items-center gap-3">
+      <span className="w-[132px] shrink-0 whitespace-nowrap text-xs leading-5 text-muted-foreground">{label}</span>
+      <div role="img" aria-label={ariaLabel} className="flex h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#EEF2F5]">
+        {distribution.map(({ config, count }, index) => count > 0 ? (
+          <span
+            key={config.code}
+            className={cn("h-full shrink-0", getClassificationPalette(index).bar)}
+            style={{ width: `${total > 0 ? (count / total) * 100 : 0}%` }}
+          />
+        ) : null)}
+      </div>
+      <span className="shrink-0 text-[13px] font-semibold leading-5 tabular-nums text-foreground">
+        {distribution.map((item) => item.count).join(" · ")}
+      </span>
+    </div>
+  );
+}
+
+function ScoreSummaryHeaderButton({
+  column,
+  displayLabel,
+  ariaLabel,
+  firstDirection,
+  sort,
+  onSort,
+  align = "center",
+}: {
+  column: string;
+  displayLabel: string;
+  ariaLabel: string;
+  firstDirection: "asc" | "desc";
+  sort: TableSortState;
+  onSort: (column: string, firstDirection: "asc" | "desc") => void;
+  align?: "left" | "center" | "right";
+}) {
+  const direction = sort?.column === column ? sort.direction : undefined;
+  return (
+    <button
+      type="button"
+      aria-label={`Sắp xếp theo ${ariaLabel}`}
+      onClick={() => onSort(column, firstDirection)}
       className={cn(
-        "grid grid-cols-[84px_minmax(0,1fr)] items-center gap-2 px-4 py-2",
-        emphasized && "bg-primary/[0.045]",
+        "flex min-h-[38px] w-full cursor-pointer items-center gap-1 px-2 py-2 text-[13px] leading-5 text-primary-foreground transition-colors hover:text-primary-foreground/80",
+        align === "left" && "justify-start text-left",
+        align === "center" && "justify-center text-center",
+        align === "right" && "flex-row-reverse justify-start text-right",
       )}
     >
-      <p className="text-xs font-semibold leading-4 text-foreground">{label}</p>
-      <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${distribution.length}, minmax(0, 1fr))` }}>
-        {distribution.map(({ config, count }, index) => (
-          <div key={config.code} className={cn("min-w-0 border-l-2 pl-2", borderColors[index % borderColors.length])}>
-            <p
-              className={cn(
-                "text-base font-semibold leading-5 tabular-nums",
-                emphasized ? "text-primary" : "text-foreground",
-              )}
-            >
-              {count}
-            </p>
-            <p className="text-[11px] leading-4 text-muted-foreground">{config.name}</p>
-          </div>
-        ))}
-      </div>
-    </div>
+      <span className="min-w-0 whitespace-normal leading-4">{displayLabel}</span>
+      {direction === "asc" ? (
+        <ChevronUp aria-hidden="true" className="size-3.5 shrink-0" />
+      ) : direction === "desc" ? (
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+      ) : (
+        <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-primary-foreground/50" />
+      )}
+    </button>
+  );
+}
+
+function SummaryScoreCell({ row, column }: { row: LocalityScoreSummary; column: SummaryColumnDef }) {
+  const value = getSummaryScore(row, column.id);
+  const isTotal = column.id === "proposedTotal" || column.id === "provinceTotal";
+  const isProvinceTotal = column.id === "provinceTotal";
+  return (
+    <TableCell
+      className={cn(
+        "border-r border-border/70 px-3 py-3 text-right align-middle whitespace-nowrap tabular-nums last:border-r-0",
+        isTotal ? "font-semibold text-foreground" : "font-normal text-foreground",
+        isProvinceTotal && "bg-[#F0F7FB] font-semibold text-primary",
+      )}
+    >
+      {formatScore(value)}
+    </TableCell>
   );
 }
 
 /** Bảng tổng hợp điểm toàn thành phố của Chuyên viên, tham chiếu cấu trúc sheet “Bảng tổng”. */
 export default function SpecialistScoreSummaryPage({ readOnly = false }: { readOnly?: boolean }) {
   const queryClient = useQueryClient();
-  const [overviewCollapsed, setOverviewCollapsed] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [scaleOpen, setScaleOpen] = useState(false);
+  const [rankingOpen, setRankingOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [clusterFilter, setClusterFilter] = useState("");
+  const [hiddenColumns, setHiddenColumns] = useState<Partial<Record<SummaryColumnId, boolean>>>({});
+  const [collapsedClusters, setCollapsedClusters] = useState<Record<string, boolean>>({});
   const { filters: { periodFilter }, setters: { periodFilter: setPeriodFilter } } = useQueryFilters({ periodFilter: '' });
   const [isPeriodFilterReady, setIsPeriodFilterReady] = useState(false);
   const periodDefaultingRef = useRef(false);
@@ -509,6 +653,7 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
   const [summarySort, setSummarySort] = useState<TableSortState>(null);
   const canReview = useAuthStore((state) => !readOnly && (state.user?.role === 'SPECIALIST' || state.user?.role === 'REVIEWER' || state.user?.role === 'ADMIN'));
   const canPublish = useAuthStore((state) => !readOnly && (state.user?.role === 'SPECIALIST' || state.user?.role === 'ADMIN'));
+  const hasAuthToken = useAuthStore((state) => Boolean(state.access_token || state.token));
   const periodListParams = { page: 1, pageSize: 100, sortBy: 'updatedAt', sortOrder: 'desc' } as const;
   const periodsQuery = useQuery({
     queryKey: dataQueryKey(getGetApiV1PeriodsQueryKey({
@@ -524,6 +669,10 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
     periods.find((period) => period.id === periodFilter)?.scoringConfigId ?? null,
   );
   const classifications = classificationsQuery.classifications;
+  const orderedClassifications = useMemo(
+    () => [...classifications].sort((left, right) => left.sortOrder - right.sortOrder),
+    [classifications],
+  );
   const sortedPeriods = useMemo(() => [...periods].sort((left, right) => {
     const leftTimestamp = Date.parse(left.updatedAt ?? left.createdAt);
     const rightTimestamp = Date.parse(right.updatedAt ?? right.createdAt);
@@ -558,6 +707,11 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
     ),
     [clustersQuery.data],
   );
+  const publicationOverviewQuery = useQuery({
+    queryKey: dataQueryKey(getGetApiV1ResultPublicationsOverviewQueryKey(), periodFilter || "all"),
+    queryFn: () => resultPublicationApi.getOverview(periodFilter),
+    enabled: isPeriodFilterReady && hasAuthToken && Boolean(periodFilter) && !periodsQuery.isError,
+  });
 
   const rows = useMemo<LocalityScoreSummary[]>(() => {
     const clusterByWardCode = new Map<string, {
@@ -621,8 +775,8 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
           proposedTotal,
           provinceTotal,
           proposedClassification:
-            submissions.length > 0 ? classifyByConfig(proposedTotal, classifications) : null,
-          provinceClassification: classifyByConfig(provinceTotal, classifications),
+            submissions.length > 0 ? classifyByConfig(proposedTotal, orderedClassifications) : null,
+          provinceClassification: classifyByConfig(provinceTotal, orderedClassifications),
         };
       })
       .sort((left, right) => {
@@ -636,16 +790,25 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
           left.localityName.localeCompare(right.localityName, "vi")
         );
       });
-  }, [submissionsQuery.data, clusters, classifications]);
+  }, [submissionsQuery.data, clusters, orderedClassifications]);
   const selectedLocality = rows.find((row) => row.localityId === selectedLocalityId) ?? null;
 
+  const rankedRows = useMemo(() => rows
+    .filter((row): row is LocalityScoreSummary & { provinceTotal: number } => row.provinceTotal !== null)
+    .slice()
+    .sort((left, right) =>
+      right.provinceTotal - left.provinceTotal ||
+      right.proposedTotal - left.proposedTotal ||
+      left.localityName.localeCompare(right.localityName, "vi"),
+    ), [rows]);
+
   const proposedDistribution = useMemo(
-    () => getDistribution(rows, "proposedClassification", classifications),
-    [rows, classifications],
+    () => getDistribution(rows, "proposedClassification", orderedClassifications),
+    [rows, orderedClassifications],
   );
   const provinceDistribution = useMemo(
-    () => getDistribution(rows, "provinceClassification", classifications),
-    [rows, classifications],
+    () => getDistribution(rows, "provinceClassification", orderedClassifications),
+    [rows, orderedClassifications],
   );
 
   const groupedRows = useMemo(() => {
@@ -685,6 +848,7 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
   const sortedGroupedRows = useMemo(() => groupedRows.map((group) => ({
     ...group,
     rows: sortTableRows(group.rows, summarySort, {
+      localityName: (row) => row.localityName,
       proposedScore: (row) => row.proposedScore,
       proposedBonus: (row) => row.proposedBonus,
       provinceScore: (row) => row.hasProvinceScore ? row.provinceScore : null,
@@ -693,6 +857,37 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
       provinceTotal: (row) => row.provinceTotal,
     }),
   })), [groupedRows, summarySort]);
+  const visibleGroups = useMemo(() => {
+    const needle = normalizeSearchText(searchTerm);
+    const filtered = sortedGroupedRows
+      .filter((group) => !clusterFilter || group.id === clusterFilter)
+      .map((group) => ({
+        ...group,
+        rows: needle
+          ? group.rows.filter((row) => normalizeSearchText(row.localityName).includes(needle))
+          : group.rows,
+      }));
+    return needle || clusterFilter
+      ? filtered.filter((group) => group.rows.length > 0)
+      : filtered;
+  }, [sortedGroupedRows, searchTerm, clusterFilter]);
+  const visibleColumns = SUMMARY_COLUMNS.filter((column) => hiddenColumns[column.id] !== true);
+  const proposedColumns = visibleColumns.filter((column) => column.group === "proposed");
+  const provinceColumns = visibleColumns.filter((column) => column.group === "province");
+  const classificationColumn = visibleColumns.find((column) => column.group === "classification") ?? null;
+  const numericVisibleCount = proposedColumns.length + provinceColumns.length;
+  const totalVisibleColumns = 1 + visibleColumns.length;
+  const nameColumnWidth = 18;
+  const classificationColumnWidth = numericVisibleCount === 0 ? 100 - nameColumnWidth : 12;
+  const numericColumnWidth = numericVisibleCount > 0
+    ? (100 - nameColumnWidth - (classificationColumn ? classificationColumnWidth : 0)) / numericVisibleCount
+    : 0;
+  const sortDirectionFor = (column: string) => summarySort?.column === column
+    ? (summarySort.direction === "asc" ? "ascending" as const : "descending" as const)
+    : undefined;
+  const handleSummarySort = (column: string, firstDirection: "asc" | "desc") => {
+    setSummarySort((current) => toggleTableSort(current, column, firstDirection));
+  };
 
   const handleExport = async () => {
     setExporting(true);
@@ -732,13 +927,54 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
     );
   }
 
+  const scoredLocalityCount = rows.filter((row) => row.provinceTotal !== null).length;
+  const publicationOverview = publicationOverviewQuery.data;
+  const publicationStatus = (() => {
+    const countLine = `${scoredLocalityCount}/${rows.length} đơn vị đã được thành phố chấm`;
+    if (!periodFilter) {
+      return {
+        published: null as boolean | null,
+        title: "Trạng thái công bố kết quả",
+        description: `Chọn kỳ thi đua để xem trạng thái công bố · ${countLine}`,
+      };
+    }
+    if (publicationOverviewQuery.isLoading) {
+      return {
+        published: null as boolean | null,
+        title: "Trạng thái công bố kết quả",
+        description: "Đang tải trạng thái công bố…",
+      };
+    }
+    if (publicationOverviewQuery.isError || !publicationOverview) {
+      return {
+        published: null as boolean | null,
+        title: "Trạng thái công bố kết quả",
+        description: `${countLine} · Chưa có thông tin trạng thái công bố`,
+      };
+    }
+    if (publicationOverview.isPublished) {
+      return {
+        published: true as boolean | null,
+        title: "Đã công bố kết quả",
+        description: `${countLine}${publicationOverview.publishedAt ? ` · Công bố lúc ${formatDateTime(publicationOverview.publishedAt)}` : ""}`,
+      };
+    }
+    return {
+      published: false as boolean | null,
+      title: "Kết quả chưa công bố",
+      description: `${countLine} · Công bố sẽ gửi kết quả tới tất cả địa phương`,
+    };
+  })();
+
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-6 pb-8">
+    <div className="@container mx-auto min-w-0 w-full space-y-4 pb-8">
       <PageHeader
         title="Bảng tổng hợp điểm"
+        description={`Tổng hợp và xếp hạng kết quả chấm điểm của ${rows.length} xã, phường.`}
+        className="pb-4 [&_h1]:text-2xl"
         actions={
           <FilterSelect
-            label="Kỳ thi đua"
+            label="Kỳ thi đua" className="w-[min(380px,62vw)] sm:w-[min(380px,42vw)]"
             labelPosition="outside"
             value={periodFilter}
             onChange={setPeriodFilter}
@@ -747,201 +983,211 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
           />
         }
       />
-      <section
-        className="overflow-hidden rounded-lg border border-border bg-card"
-        aria-label="Tổng quan kết quả và bảng xếp hạng"
-      >
-        <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-2 sm:px-5">
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary">{rows.length} đơn vị</Badge>
-            {!readOnly && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void handleExport()}
-                disabled={exporting}
-                disabledReason="Đang xuất file Excel…"
-              >
-                <Download className="size-4" />
-                {exporting ? "Đang xuất…" : "Xuất Excel"}
-              </Button>
-            )}
-            {canPublish && (
-              <Button
-                type="button"
-                size="sm"
-               
-                onClick={() => setPublishOpen(true)}
-              >
-                <Trophy className="size-4" />
-                Công bố kết quả
-              </Button>
-            )}
-            {/* Ẩn nút Thu gọn/Mở rộng khi "Tất cả kỳ thi đua" — khối tổng quan đã ẩn, không có gì để thu/mở. */}
-            {!readOnly && periodFilter && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-expanded={!overviewCollapsed}
-                aria-controls="specialist-score-summary-overview"
-                onClick={() => setOverviewCollapsed((collapsed) => !collapsed)}
-              >
-                {overviewCollapsed ? (
-                  <ChevronDown className="size-4" />
-                ) : (
-                  <ChevronUp className="size-4" />
-                )}
-                {overviewCollapsed ? "Mở rộng" : "Thu gọn"}
-              </Button>
-            )}
+      <section className="rounded-lg border border-border bg-card" aria-label="Trạng thái công bố kết quả">
+        <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-full",
+              publicationStatus.published === true
+                ? "bg-success/15 text-success"
+                : publicationStatus.published === false
+                  ? "bg-[#FFF2DB] text-[#C47D12]"
+                  : "bg-muted text-muted-foreground",
+            )}>
+              {publicationStatus.published === true ? (
+                <CheckCircle2 className="size-[18px]" aria-hidden="true" />
+              ) : publicationStatus.published === false ? (
+                <AlertCircle className="size-[18px]" aria-hidden="true" />
+              ) : (
+                <Info className="size-[18px]" aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <p className="text-[13px] font-semibold leading-5 text-foreground">{publicationStatus.title}</p>
+              <p className="text-xs leading-5 text-muted-foreground">{publicationStatus.description}</p>
+            </div>
           </div>
-        </div>
-        <div
-          id="specialist-score-summary-overview"
-          hidden={overviewCollapsed || !periodFilter}
-          className={
-            overviewCollapsed || !periodFilter
-              ? "hidden"
-              : "grid items-start gap-3 border-t border-border p-3 xl:grid-cols-[minmax(270px,.8fr)_minmax(360px,1.1fr)_minmax(270px,.8fr)]"
-          }
-        >
-          {periodFilter && (
-          <section
-            className="self-start overflow-hidden rounded-lg border border-border border-l-[3px] border-l-primary bg-card"
-            aria-label="Đề xuất điểm"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
-              <div className="flex items-center gap-2">
-                <span className="flex size-8 items-center justify-center rounded-md bg-primary/10 text-primary">
-                  <Award className="size-4" />
-                </span>
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    Đề xuất điểm
-                  </h2>
-                </div>
-              </div>
-              <Badge variant="secondary">{rows.length} đơn vị</Badge>
-            </div>
-            <ResultSummary
-              label="Đề xuất"
-              distribution={proposedDistribution}
-            />
-            <div className="border-t border-border">
-              <ResultSummary
-                label="Thành phố chấm"
-                distribution={provinceDistribution}
-                emphasized
-              />
-            </div>
-          </section>
-          )}
-
-          <aside
-            className={cn(
-              "self-start overflow-hidden rounded-lg border border-border bg-card",
-              // Khi là bảng duy nhất (Tất cả kỳ thi đua) → thu hẹp lại cho cân, không trải dài hết trang.
-              !periodFilter && "max-w-md",
-            )}
-            aria-label="Xếp hạng xã phường theo điểm thành phố chấm"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-              <div className="flex items-center gap-2">
-                <span className="flex size-8 items-center justify-center rounded-md bg-accent/20 text-foreground">
+          {(!readOnly || canPublish) && (
+            <div className="flex shrink-0 flex-wrap items-center justify-start gap-2 sm:justify-end">
+              {!readOnly && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 px-3 text-[13px] font-medium"
+                  onClick={() => void handleExport()}
+                  disabled={exporting}
+                  disabledReason="Đang xuất file Excel…"
+                >
+                  <Download className="size-4" />
+                  {exporting ? "Đang xuất…" : "Xuất Excel"}
+                </Button>
+              )}
+              {!readOnly && canPublish && <span className="hidden h-7 w-px bg-border sm:block" aria-hidden="true" />}
+              {canPublish && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 gap-1.5 border-transparent bg-[#0F6B3E] px-3 text-[13px] font-semibold text-white shadow-none hover:bg-[#0C5934]"
+                  onClick={() => setPublishOpen(true)}
+                >
                   <Trophy className="size-4" />
-                </span>
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    Xếp hạng thành phố chấm
-                  </h2>
-                </div>
-              </div>
-              <Badge variant="outline">
-                {rows.filter((row) => row.provinceTotal !== null).length} đã
-                chấm
-              </Badge>
+                  Công bố kết quả
+                </Button>
+              )}
             </div>
-            {rows.some((row) => row.provinceTotal !== null) ? (
-              <ol className="max-h-[120px] divide-y divide-border overflow-y-auto overscroll-contain">
-                {rows
-                  .filter((row) => row.provinceTotal !== null)
-                  .map((row, index) => (
-                    <li
-                      key={row.localityId}
-                      className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-muted/40"
-                    >
-                      <span
-                        className={cn(
-                          "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
-                          index < 3
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground",
-                        )}
-                      >
-                        {index + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold leading-5 text-foreground">
-                          {row.localityName}
-                        </p>
-                      
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <p className="text-sm font-semibold tabular-nums text-primary">
-                          {formatScore(row.provinceTotal)}
-                        </p>
-                      </div>
-                    </li>
-                  ))}
-              </ol>
-            ) : (
-              <div className="flex min-h-28 items-center justify-center px-4 text-center text-sm text-muted-foreground">
-                Chưa xếp hạng
-              </div>
-            )}
-          </aside>
-          {periodFilter && (
-          <section
-            className="self-start overflow-hidden rounded-lg border border-border bg-card"
-            aria-label="Thang điểm xếp loại"
-          >
-            <div className="border-b border-border bg-muted/20 px-4 py-2">
-              <h2 className="text-sm font-semibold text-foreground">
-                Thang điểm xếp loại
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Áp dụng cho tổng điểm chấm và điểm thưởng.
-              </p>
-            </div>
-            <dl className="divide-y divide-border">
-              {classifications.map((config, index) => (
-                <div key={config.code} className="flex items-baseline justify-between gap-2 px-4 py-2">
-                  <dt
-                    className={cn(
-                      "text-xs font-semibold",
-                      index === 0 ? "text-success" : index === classifications.length - 1 ? "text-muted-foreground" : "text-foreground",
-                    )}
-                  >
-                    {config.name}
-                  </dt>
-                  <dd className="text-xs text-foreground">{formatClassificationRange(config)}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
           )}
         </div>
       </section>
+      <div className="grid min-w-0 items-stretch gap-3 @[980px]:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        <section className="min-w-0 rounded-lg border border-border bg-card" aria-label="Phân bố xếp loại">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-3">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="text-[15px] font-semibold leading-6 text-foreground">Phân bố xếp loại</h2>
+              <span className="text-xs text-muted-foreground">{rows.length} đơn vị</span>
+            </div>
+            <button
+              type="button"
+              aria-expanded={scaleOpen}
+              onClick={() => setScaleOpen((open) => !open)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary transition-colors hover:text-primary/80 hover:underline"
+            >
+              <Info className="size-3.5" aria-hidden="true" />Thang điểm
+            </button>
+          </div>
+          <div className="space-y-2.5 px-4 pb-4">
+            <DistributionRow label="Địa phương đề xuất" distribution={proposedDistribution} />
+            <DistributionRow label="Thành phố chấm" distribution={provinceDistribution} />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1">
+              {orderedClassifications.map((config, index) => (
+                <span key={config.code} className="inline-flex items-center gap-1.5 text-xs leading-5 text-muted-foreground">
+                  <span className={cn("size-2.5 shrink-0 rounded-[2px]", getClassificationPalette(index).bar)} />
+                  {config.name} ({formatLegendRange(config, index)})
+                </span>
+              ))}
+            </div>
+            {scaleOpen && (
+              <ul className="mt-2 divide-y divide-border rounded-md border border-border">
+                {orderedClassifications.map((config, index) => (
+                  <li key={config.code} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="inline-flex items-center gap-2 text-[13px] font-medium text-foreground">
+                      <span className={cn("size-2.5 shrink-0 rounded-[2px]", getClassificationPalette(index).bar)} />
+                      {config.name}
+                    </span>
+                    <span className="text-right text-[13px] text-muted-foreground">{formatClassificationRange(config)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        <section className="min-w-0 rounded-lg border border-border bg-card" aria-label="Xếp hạng thành phố chấm">
+          <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3">
+            <h2 className="text-[15px] font-semibold leading-6 text-foreground">Xếp hạng thành phố chấm</h2>
+            {rankedRows.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={rankingOpen}
+                onClick={() => setRankingOpen((open) => !open)}
+                className="inline-flex items-center gap-0.5 text-xs font-medium text-primary transition-colors hover:text-primary/80 hover:underline"
+              >
+                {rankingOpen ? "Thu gọn" : "Xem toàn bộ"}
+                {rankingOpen
+                  ? <ChevronUp className="size-3.5" aria-hidden="true" />
+                  : <ChevronRight className="size-3.5" aria-hidden="true" />}
+              </button>
+            )}
+          </div>
+          {rankedRows.length === 0 ? (
+            <div className="flex min-h-[124px] items-center justify-center px-4 text-sm text-muted-foreground">
+              Chưa xếp hạng
+            </div>
+          ) : (
+            <ol
+              className={cn(
+                "px-4 pb-3 pt-1",
+                rankingOpen && "max-h-[320px] overflow-y-auto overscroll-contain",
+              )}
+            >
+              {(rankingOpen ? rankedRows : rankedRows.slice(0, 3)).map((row, index) => (
+                <li key={row.localityId} className="flex items-center gap-3 py-2">
+                  <span className={cn(
+                    "flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white",
+                    RANK_COLORS[index] ?? "bg-[#A8683A]",
+                  )}>
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-5 text-foreground">
+                    {row.localityName}
+                  </span>
+                  <span className="shrink-0 text-[13px] font-semibold leading-5 tabular-nums text-primary">
+                    {formatScore(row.provinceTotal)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </div>
 
       <section
-        className="min-w-[1480px] overflow-clip rounded-lg border border-border bg-card"
+        className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
         aria-label="Bảng tổng hợp chấm điểm toàn thành phố"
       >
-        <div className="flex flex-wrap items-center justify-end gap-3 border-b border-border px-5 py-4">
-          <TableSortSelect sort={summarySort} options={SCORE_SUMMARY_SORT_OPTIONS} onChange={setSummarySort} />
-          <Badge variant="secondary">{rows.length} đơn vị</Badge>
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+          <div className="relative w-full sm:w-[240px]">
+            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input
+              aria-label="Tìm xã, phường"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Tìm xã, phường..."
+              className="h-10 rounded-lg pl-9 text-[13px]"
+            />
+          </div>
+          <Select value={clusterFilter} onValueChange={(value) => setClusterFilter(value ?? "")}>
+            <SelectTrigger
+              aria-label="Lọc theo cụm"
+              className="h-10 w-auto min-w-[150px] gap-1.5 rounded-lg border-input bg-card px-3 text-[13px] font-normal"
+            >
+              <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span className="text-muted-foreground">Cụm:</span>
+              <SelectValue placeholder="Tất cả" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">Tất cả</SelectItem>
+              {groupedRows.map((group) => (
+                <SelectItem key={group.id} value={group.id}>{group.cluster}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" variant="outline" className="h-10 gap-1.5 rounded-lg px-3 text-[13px] font-normal" />}>
+              <Columns3 className="size-4" aria-hidden="true" />
+              Cột hiển thị
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-60">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Chọn cột hiển thị</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {SUMMARY_COLUMNS.map((column) => {
+                  const checked = hiddenColumns[column.id] !== true;
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={column.id}
+                      checked={checked}
+                      disabled={checked && visibleColumns.length === 1}
+                      onCheckedChange={(next) => setHiddenColumns((current) => ({ ...current, [column.id]: !next }))}
+                    >
+                      {column.label}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <p className="ml-auto hidden text-xs text-muted-foreground sm:block">Điểm hiển thị 2 chữ số thập phân</p>
         </div>
         {groupedRows.length === 0 ? (
           <EmptyState
@@ -950,100 +1196,167 @@ export default function SpecialistScoreSummaryPage({ readOnly = false }: { readO
             icon={<Search className="size-8" />}
           />
         ) : (
-          <Table
-            className="table-fixed"
-            containerClassName="!overflow-visible"
-          >
+          <Table className="min-w-[960px] table-fixed text-[13px]" containerClassName="w-full overflow-x-auto">
             <colgroup>
-              <col className="w-[11%]" />
-              <col className="w-[18%]" />
-              <col className="w-[10%]" />
-              <col className="w-[10%]" />
-              <col className="w-[10%]" />
-              <col className="w-[10%]" />
-              <col className="w-[15.5%]" />
-              <col className="w-[15.5%]" />
+              <col style={{ width: `${nameColumnWidth}%` }} />
+              {proposedColumns.map((column) => <col key={column.id} style={{ width: `${numericColumnWidth}%` }} />)}
+              {provinceColumns.map((column) => <col key={column.id} style={{ width: `${numericColumnWidth}%` }} />)}
+              {classificationColumn && <col style={{ width: `${classificationColumnWidth}%` }} />}
             </colgroup>
             <TableHeader>
               <TableRow className="bg-primary hover:bg-primary">
-                <TableHead className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary px-4 py-3 text-center leading-5 text-primary-foreground sm:top-[-24px]">
-                  Cụm thi đua
+                <TableHead
+                  scope="col"
+                  rowSpan={numericVisibleCount > 0 ? 2 : 1}
+                  aria-sort={sortDirectionFor("localityName")}
+                  className="h-auto whitespace-normal border-r border-white/25 bg-primary p-0 align-middle text-[13px] text-primary-foreground"
+                >
+                  <ScoreSummaryHeaderButton
+                    column="localityName"
+                    displayLabel="Xã, phường"
+                    ariaLabel="Xã, phường"
+                    firstDirection="asc"
+                    sort={summarySort}
+                    onSort={handleSummarySort}
+                    align="left"
+                  />
                 </TableHead>
-                <TableHead className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary px-4 py-3 leading-5 text-primary-foreground sm:top-[-24px]">
-                  Tên xã, phường
-                </TableHead>
-                <SortableTableHead column="proposedScore" label="Địa phương chấm" ariaLabel="Điểm địa phương" sort={summarySort} onSort={() => setSummarySort((current) => toggleTableSort(current, 'proposedScore', 'desc'))} align="right" className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary sm:top-[-24px]" />
-                <SortableTableHead column="proposedBonus" label="Điểm thưởng địa phương" ariaLabel="Điểm thưởng địa phương" sort={summarySort} onSort={() => setSummarySort((current) => toggleTableSort(current, 'proposedBonus', 'desc'))} align="right" className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary sm:top-[-24px]" />
-                <SortableTableHead column="provinceScore" label="Thành phố chấm" ariaLabel="Điểm thành phố chấm" sort={summarySort} onSort={() => setSummarySort((current) => toggleTableSort(current, 'provinceScore', 'desc'))} align="right" className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary sm:top-[-24px]" />
-                <SortableTableHead column="provinceBonus" label="Điểm thưởng của thành phố" ariaLabel="Điểm thưởng thành phố" sort={summarySort} onSort={() => setSummarySort((current) => toggleTableSort(current, 'provinceBonus', 'desc'))} align="right" className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary sm:top-[-24px]" />
-                <SortableTableHead column="proposedTotal" label={<>Địa phương chấm<br />(điểm tự chấm + điểm thưởng)</>} ariaLabel="Tổng điểm địa phương" sort={summarySort} onSort={() => setSummarySort((current) => toggleTableSort(current, 'proposedTotal', 'desc'))} align="right" className="sticky top-[-16px] z-10 whitespace-normal border-r border-white/30 bg-primary sm:top-[-24px]" />
-                <SortableTableHead column="provinceTotal" label={<>Thành phố chấm<br />(điểm chấm + điểm thưởng)</>} ariaLabel="Tổng điểm thành phố" sort={summarySort} onSort={() => setSummarySort((current) => toggleTableSort(current, 'provinceTotal', 'desc'))} align="right" className="sticky top-[-16px] z-10 whitespace-normal bg-primary sm:top-[-24px]" />
+                {proposedColumns.length > 0 && (
+                  <TableHead
+                    colSpan={proposedColumns.length}
+                    scope="col"
+                    className="h-auto whitespace-normal border-r border-white/25 bg-primary px-3 py-2 text-center align-middle text-[13px] font-semibold leading-5 text-primary-foreground"
+                  >
+                    Địa phương tự chấm
+                  </TableHead>
+                )}
+                {provinceColumns.length > 0 && (
+                  <TableHead
+                    colSpan={provinceColumns.length}
+                    scope="col"
+                    className="h-auto whitespace-normal border-r border-white/25 bg-primary px-3 py-2 text-center align-middle text-[13px] font-semibold leading-5 text-primary-foreground"
+                  >
+                    Thành phố chấm
+                  </TableHead>
+                )}
+                {classificationColumn && (
+                  <TableHead
+                    scope="col"
+                    rowSpan={numericVisibleCount > 0 ? 2 : 1}
+                    className="h-auto whitespace-normal bg-primary px-3 py-2 text-center align-middle text-[13px] font-semibold leading-5 text-primary-foreground"
+                  >
+                    Xếp loại
+                  </TableHead>
+                )}
               </TableRow>
+              {numericVisibleCount > 0 && (
+                <TableRow className="bg-primary hover:bg-primary">
+                  {[...proposedColumns, ...provinceColumns].map((column) => (
+                    <TableHead
+                      key={column.id}
+                      scope="col"
+                      aria-sort={sortDirectionFor(column.sortColumn ?? "")}
+                      className={cn(
+                        "h-auto whitespace-normal border-t border-white/25 border-r border-white/25 bg-primary p-0 align-middle text-[13px] text-primary-foreground last:border-r-0",
+                        column.id === "provinceTotal" && "bg-[#075E7C]",
+                      )}
+                    >
+                      <ScoreSummaryHeaderButton
+                        column={column.sortColumn ?? ""}
+                        displayLabel={column.header}
+                        ariaLabel={column.label}
+                        firstDirection="desc"
+                        sort={summarySort}
+                        onSort={handleSummarySort}
+                      />
+                    </TableHead>
+                  ))}
+                </TableRow>
+              )}
             </TableHeader>
             <TableBody>
-              {sortedGroupedRows.flatMap((group) =>
-                group.rows.length === 0 ? [
-                  <TableRow key={group.id} className="border-b-2 border-border">
-                    <TableCell className="whitespace-normal border-r border-primary/15 bg-muted/30 px-3 text-center font-semibold">
-                      {group.cluster}
-                    </TableCell>
-                    <TableCell colSpan={7} className="px-4 py-4 text-sm text-muted-foreground">
-                      Chưa có xã, phường trong cụm.
+              {visibleGroups.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={totalVisibleColumns} className="px-4 py-10 text-center text-sm text-muted-foreground">
+                    Không có xã, phường phù hợp.
+                  </TableCell>
+                </TableRow>
+              ) : visibleGroups.flatMap((group) => {
+                const expanded = !collapsedClusters[group.id];
+                const groupRows = expanded ? group.rows : [];
+                return [
+                  <TableRow key={`cluster-${group.id}`} className="border-y border-border bg-[#F0F7FB] hover:bg-[#F0F7FB] has-aria-expanded:bg-[#F0F7FB]">
+                    <TableCell colSpan={totalVisibleColumns} className="bg-[#F0F7FB] px-4 py-2.5">
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => setCollapsedClusters((current) => ({ ...current, [group.id]: expanded }))}
+                        className="inline-flex items-center gap-1.5 text-[13px] font-semibold leading-5 text-primary transition-colors hover:text-primary/80"
+                      >
+                        {expanded ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronRight className="size-4" aria-hidden="true" />}
+                        <span>{group.cluster} · {group.rows.length} đơn vị</span>
+                      </button>
                     </TableCell>
                   </TableRow>,
-                ] : group.rows.map((row, rowIndex) => (
-                  <TableRow key={row.localityId} className="border-b-2 border-border hover:bg-muted/40">
-                    {rowIndex === 0 && (
-                      <TableCell
-                        rowSpan={group.rows.length}
-                        className="whitespace-normal border-r border-primary/15 bg-muted/30 px-3 text-center align-middle"
-                      >
-                        <p className="font-semibold leading-5 text-foreground">
-                          {group.cluster}
-                        </p>
-                        <p className="mt-1 text-xs leading-4 text-muted-foreground">
-                          ({group.rows.length} đơn vị)
-                        </p>
-                      </TableCell>
-                    )}
-                    <TableCell className="whitespace-normal border-r border-primary/15 px-4 py-3">
-                      {row.submissions.length > 0 ? (
-                        <button
-                          type="button"
-                          className="flex w-full items-center justify-between gap-2 text-left font-semibold leading-5 text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={() => setSelectedLocalityId(row.localityId)}
-                        >
-                          <span className="min-w-0">{row.localityName}</span>
-                          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-info-foreground dark:text-info">
-                            <Eye className="size-4" aria-hidden="true" />
-                            Xem
-                          </span>
-                        </button>
-                      ) : (
-                        <p className="font-semibold leading-5 text-foreground">{row.localityName}</p>
+                  ...groupRows.map((row) => (
+                    <TableRow
+                      key={row.localityId}
+                      className={cn(
+                        "border-b border-border/80 transition-colors hover:bg-[#F4F8FA]",
+                        selectedLocalityId === row.localityId && "bg-[#E8F3F8]",
                       )}
-                    </TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-3">
-                      <ScoreCell value={row.submissions.length > 0 ? row.proposedScore : null} />
-                    </TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-3">
-                      <ScoreCell value={row.submissions.length > 0 ? row.proposedBonus : null} />
-                    </TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-3">
-                      <ScoreCell value={row.hasProvinceScore ? row.provinceScore : null} />
-                    </TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-3">
-                      <ScoreCell value={row.hasProvinceScore ? row.provinceBonus : null} />
-                    </TableCell>
-                    <TableCell className="border-r border-primary/15 px-4 py-3">
-                      <ScoreCell value={row.submissions.length > 0 ? row.proposedTotal : null} />
-                    </TableCell>
-                    <TableCell className="px-4 py-3">
-                      <ScoreCell value={row.provinceTotal} />
-                    </TableCell>
-                  </TableRow>
-                )),
-              )}
+                    >
+                      <TableCell className="border-r border-border/70 px-4 py-3 align-middle">
+                        {row.submissions.length > 0 ? (
+                          <button
+                            type="button"
+                            aria-label={`Xem chi tiết ${row.localityName}`}
+                            onClick={() => setSelectedLocalityId(row.localityId)}
+                            className="flex w-full items-center gap-1.5 text-left font-semibold leading-5 text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <span className="min-w-0 truncate">{row.localityName}</span>
+                            <Eye className="size-4 shrink-0 text-info" aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <span className="font-semibold leading-5 text-foreground">{row.localityName}</span>
+                        )}
+                      </TableCell>
+                      {proposedColumns.map((column) => (
+                        <SummaryScoreCell key={column.id} row={row} column={column} />
+                      ))}
+                      {provinceColumns.map((column) => (
+                        <SummaryScoreCell key={column.id} row={row} column={column} />
+                      ))}
+                      {classificationColumn && (
+                        <TableCell className="px-3 py-3 text-center align-middle">
+                          {row.provinceClassification ? (
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "h-6 px-2.5 text-xs font-medium",
+                                getClassificationPalette(
+                                  orderedClassifications.findIndex((item) => item.code === row.provinceClassification!.code),
+                                ).badge,
+                              )}
+                            >
+                              {row.provinceClassification.name}
+                            </Badge>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  )),
+                  ...(expanded && group.rows.length === 0 ? [
+                    <TableRow key={`empty-${group.id}`}>
+                      <TableCell colSpan={totalVisibleColumns} className="px-4 py-4 text-sm text-muted-foreground">
+                        Chưa có xã, phường trong cụm.
+                      </TableCell>
+                    </TableRow>,
+                  ] : []),
+                ];
+              })}
             </TableBody>
           </Table>
         )}
