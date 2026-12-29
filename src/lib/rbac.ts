@@ -3,6 +3,19 @@ import { ROUTES } from '@/constants/routes';
 
 export type Action = 'create' | 'edit' | 'delete' | 'submit' | 'approve' | 'reject' | 'publish' | 'view' | 'assign';
 
+/** Quyền riêng của tài nguyên Bảng tiêu chí, không làm thay đổi quyền chung của role. */
+export type CriteriaAction =
+  | 'view'
+  | 'create'
+  | 'edit'
+  | 'delete'
+  | 'assign'
+  | 'extend-deadline'
+  | 'import'
+  | 'export'
+  | 'manage-children'
+  | 'reorder';
+
 const ROLE_ACTIONS: Record<Role, Action[]> = {
   LOCAL: ['view', 'create', 'edit', 'delete', 'submit'],
   // Scorer chấm điểm; Reviewer thẩm tra/duyệt lại trước khi trình Chuyên viên.
@@ -15,6 +28,11 @@ const ROLE_ACTIONS: Record<Role, Action[]> = {
   COMMITTEE: ['view', 'approve', 'reject', 'publish'],
   // Admin quản trị hệ thống — không chấm/duyệt điểm
   ADMIN: ['view'],
+};
+
+const CRITERIA_ACTIONS: Partial<Record<Role, CriteriaAction[]>> = {
+  SPECIALIST: ['view', 'create', 'edit', 'delete', 'assign', 'extend-deadline', 'import', 'export', 'manage-children', 'reorder'],
+  ADMIN: ['view', 'create', 'edit', 'delete', 'assign', 'extend-deadline', 'import', 'export', 'manage-children', 'reorder'],
 };
 
 const STATE_ACTIONS: Record<ScoreState, Action[]> = {
@@ -34,13 +52,17 @@ export function can(user: AuthUser | null, action: Action, context?: { state?: S
   return true;
 }
 
+export function canCriteria(user: AuthUser | null, action: CriteriaAction): boolean {
+  return Boolean(user && CRITERIA_ACTIONS[user.role]?.includes(action));
+}
+
 export const ROUTE_ROLES: Record<string, Role[]> = {
   '/thi-dua/admin': ['SPECIALIST', 'ADMIN'],
   '/thi-dua/dia-phuong': ['LOCAL'],
   '/thi-dua/cham-diem': ['SPECIALIST', 'SCORER', 'REVIEWER'],
   '/chuyen-vien': ['SPECIALIST', 'REVIEWER'],
-  // Quản lý nhóm tiêu chí con — chỉ Chuyên viên; REVIEWER chỉ xem ở luồng chấm/duyệt.
-  '/chuyen-vien/tieu-chi': ['SPECIALIST'],
+  // Quản lý bảng tiêu chí — Chuyên viên và ADMIN; REVIEWER chỉ xem ở luồng chấm/duyệt.
+  '/chuyen-vien/tieu-chi': ['SPECIALIST', 'ADMIN'],
   '/dia-phuong': ['LOCAL'],
   '/thi-dua/duyet/lanh-dao-ban': ['LEADER'],
   '/thi-dua/duyet/hoi-dong-tdkt': ['COUNCIL'],

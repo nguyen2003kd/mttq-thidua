@@ -14,6 +14,7 @@ import {
   Bell,
   Inbox,
   ChevronDown,
+  ChevronRight,
   CheckCheck,
   Clock,
   Menu,
@@ -23,6 +24,7 @@ import {
   Settings2,
   AlarmClock,
 } from 'lucide-react';
+import mttqvnLogo from '@/assets/mttqvn-logo.png';
 import { useAuthStore } from '@/store/authStore';
 import { AdminApprovalTabs } from '@/components/layout/AdminApprovalTabs';
 import { isApprovalTabPath } from '@/components/layout/approvalTabs';
@@ -54,6 +56,8 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 
+const ADMIN_SIDEBAR_BRAND = 'MTTQVN TP Đồng Nai';
+
 interface NavItemDef {
   to: string;
   label: string;
@@ -62,6 +66,64 @@ interface NavItemDef {
 
 /** Tra tên phường/xã theo mã — build map 1 lần (3321 entries). */
 const wardNameByCode = new Map(vnWards.map((w) => [w.code, w.name]));
+
+function isAdminM2ListPath(pathname: string, search: string): boolean {
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(search);
+  return normalizedPath === '/thi-dua/cham-diem'
+    && params.get('view') === 'score'
+    && Boolean(params.get('groupPeriodFilter'))
+    && !params.has('as');
+}
+
+function getAdminBreadcrumbs(pathname: string, search: string): string[] | null {
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+
+  if (isAdminM2ListPath(normalizedPath, search)) return ['Thi đua', 'Duyệt', 'Danh sách địa phương'];
+
+  const adminRoot = '/thi-dua/admin';
+  if (normalizedPath !== adminRoot && !normalizedPath.startsWith(`${adminRoot}/`)) return null;
+
+  const breadcrumbs = ['Thi đua'];
+  const criteriaPath = ROUTES.ADMIN_CRITERIA_LIST;
+
+  if (normalizedPath === criteriaPath) return [...breadcrumbs, 'Quản lý tiêu chí'];
+  if (normalizedPath.startsWith(`${criteriaPath}/`)) {
+    const suffix = normalizedPath.slice(criteriaPath.length + 1);
+    if (/^[^/]+\/chi-tiet$/.test(suffix)) {
+      return [...breadcrumbs, 'Quản lý tiêu chí', 'Chi tiết bảng tiêu chí'];
+    }
+    if (/^[^/]+$/.test(suffix)) {
+      return [...breadcrumbs, 'Quản lý tiêu chí', suffix === 'new' ? 'Tạo bảng tiêu chí' : 'Sửa bảng tiêu chí'];
+    }
+  }
+
+  if (normalizedPath === ROUTES.ADMIN_DASHBOARD) return [...breadcrumbs, 'Tổng quan'];
+
+  const tabByRoute: Record<string, string> = {
+    [ROUTES.ADMIN_USERS]: 'tai-khoan',
+    [ROUTES.ADMIN_DEPARTMENTS]: 'ban',
+    [ROUTES.ADMIN_CLUSTERS]: 'cum',
+    [ROUTES.ADMIN_PERIODS]: 'ky',
+    [ROUTES.ADMIN_MANAGEMENT]: new URLSearchParams(search).get('tab') ?? 'tai-khoan',
+    [`${adminRoot}/cau-hinh-diem`]: 'cau-hinh-diem',
+    [`${adminRoot}/dia-phuong`]: 'dia-phuong',
+  };
+  const tabLabels: Record<string, string> = {
+    'tai-khoan': 'Tài khoản',
+    'dia-phuong': 'Địa phương',
+    ban: 'Ban',
+    cum: 'Cụm',
+    ky: 'Kỳ thi đua',
+    'cau-hinh-diem': 'Cấu hình điểm',
+  };
+  const tab = tabByRoute[normalizedPath];
+  if (normalizedPath === ROUTES.ADMIN_MANAGEMENT || tab) {
+    return [...breadcrumbs, 'Quản lý hệ thống', tabLabels[tab ?? ''] ? tabLabels[tab] : tabLabels['tai-khoan']];
+  }
+
+  return breadcrumbs;
+}
 
 function renderNotificationBody(body: string): ReactNode {
   return body.split(/('[^']*'|“[^”]*”)/g).map((part, index) => {
@@ -128,6 +190,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const criteriaTables = useScoreStore((s) => s.criteriaTables);
   const navigate = useNavigate();
   const location = useLocation();
+  const adminBreadcrumbs = getAdminBreadcrumbs(location.pathname, location.search);
+  const isAdmin = user?.role === 'ADMIN';
+  const isAdminRoute = adminBreadcrumbs !== null && isAdmin;
+  const isAdminM2ListRoute = isAdmin && isAdminM2ListPath(location.pathname, location.search);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // SSE notifications
@@ -247,33 +313,45 @@ export function AppLayout({ children }: { children: ReactNode }) {
     }
   };
 
-  const isAdmin = user?.role === 'ADMIN';
-
   return (
     <div className="flex h-dvh bg-background">
       {/* Sidebar trái — chỉ cho role ADMIN */}
       {isAdmin && (
         <aside className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground xl:flex">
-          <div className="flex items-center gap-2 border-b border-white/20 px-5 py-4">
-            <Trophy className="h-6 w-6 shrink-0 text-accent" />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">Mặt Trận Tổ Quốc</p>
-              <p className="text-[11px] text-white/90">Phân hệ Quản lý Thi đua</p>
+          <div
+            className={
+              isAdminRoute
+                ? 'flex h-16 shrink-0 items-center justify-center gap-2 px-4'
+                : 'flex items-center justify-center gap-2 border-b border-white/20 px-5 py-4'
+            }
+          >
+            <img src={mttqvnLogo} alt="" width={1101} height={706} className="h-auto w-10 shrink-0" />
+            <div className="min-w-0 text-center">
+              <p className="text-sm font-semibold">{ADMIN_SIDEBAR_BRAND}</p>
+              <p className={isAdminRoute ? 'text-[11px] text-white/80' : 'text-[11px] text-white/90'}>
+                Phân hệ Quản lý Thi đua
+              </p>
             </div>
           </div>
-          <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Điều hướng quản trị">
+          <nav
+            className={isAdminRoute ? 'flex-1 space-y-1 overflow-y-auto px-4 py-4' : 'flex-1 space-y-1 overflow-y-auto p-3'}
+            aria-label="Điều hướng quản trị"
+          >
             {navItems.map((item) => {
               const isActive =
                 location.pathname === item.to ||
                 location.pathname.startsWith(`${item.to}/`) ||
                 (item.to === ROUTES.DUYET_HOME && isApprovalTabPath(location.pathname));
+              const activeClass = isAdminRoute
+                ? 'bg-white font-semibold text-primary'
+                : 'bg-white text-primary';
               return (
                 <button
                   key={item.to}
                   type="button"
                   onClick={() => navigate(item.to)}
                   className={`flex h-10 w-full items-center gap-3 rounded-[6px] px-3 text-left text-sm font-medium transition-colors ${
-                    isActive ? 'bg-white text-primary' : 'text-white hover:bg-white/10'
+                    isActive ? activeClass : 'text-white hover:bg-white/10'
                   }`}
                 >
                   <item.icon className={`size-4 shrink-0 ${isActive ? 'text-primary' : 'text-white/90'}`} />
@@ -282,7 +360,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
-          {user && (
+          {user && !isAdminRoute && (
             <div className="border-t border-white/20 px-5 py-4">
               <p className="truncate text-sm font-semibold text-white">{user.name}</p>
               <p className="mt-0.5 text-xs text-white/90">{ROLE_LABELS[user.role]}</p>
@@ -291,13 +369,27 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </aside>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-primary bg-primary px-4 text-primary-foreground">
+      <header className={`flex shrink-0 items-center justify-between gap-3 bg-primary px-4 text-primary-foreground ${isAdminRoute ? 'h-16' : 'h-14 border-b border-primary'}`}>
         <div className="flex min-w-0 items-center gap-3">
-          {/* Brand */}
-          <div className="flex shrink-0 items-center pl-1 pr-2">
-            <span className="hidden lg:block font-semibold text-sm tracking-tight whitespace-nowrap">Mặt Trận Tổ Quốc</span>
-          </div>
-          <span className="hidden h-6 w-px bg-white/25 xl:block" aria-hidden="true" />
+          {isAdminRoute && adminBreadcrumbs ? (
+            <nav aria-label="Đường dẫn" className="flex min-w-0 items-center gap-2 text-sm">
+              {adminBreadcrumbs.map((label, index) => (
+                <span key={`${label}-${index}`} className="flex min-w-0 items-center gap-2">
+                  {index > 0 && <ChevronRight className="size-3.5 shrink-0 text-white/70" aria-hidden="true" />}
+                  <span className={index === adminBreadcrumbs.length - 1 ? 'truncate font-semibold text-white' : 'shrink-0 text-white/85'}>
+                    {label}
+                  </span>
+                </span>
+              ))}
+            </nav>
+          ) : (
+            <div className="flex shrink-0 items-center pl-1 pr-2">
+              <span className="hidden lg:block font-semibold text-sm tracking-tight whitespace-nowrap">Mặt Trận Tổ Quốc</span>
+            </div>
+          )}
+          {!isAdminRoute && (
+            <span className="hidden h-6 w-px bg-white/25 xl:block" aria-hidden="true" />
+          )}
           {/* Navigation ngang — ẩn với ADMIN (dùng sidebar trái) */}
           {!isAdmin && (
             <nav className="hidden min-w-0 items-center gap-1 xl:flex">
@@ -336,11 +428,21 @@ export function AppLayout({ children }: { children: ReactNode }) {
               </SheetTrigger>
               <SheetContent side="left" className="w-[min(84vw,320px)] gap-0 p-0">
                 <SheetHeader className="border-b border-white/20 bg-primary px-5 py-5 text-left text-white">
-                  <div className="flex items-center gap-2.5">
-                    <Trophy className="size-6 text-accent" />
-                    <SheetTitle className="text-base font-semibold text-white">Mặt Trận Tổ Quốc</SheetTitle>
-                  </div>
-                  <SheetDescription className="mt-1 text-xs text-white/90">Phân hệ Quản lý Thi đua</SheetDescription>
+                  {isAdmin ? (
+                    <div className="flex flex-col items-center gap-1 text-center">
+                      <img src={mttqvnLogo} alt="" width={1101} height={706} className="h-auto w-10" />
+                      <SheetTitle className="text-sm font-semibold text-white">{ADMIN_SIDEBAR_BRAND}</SheetTitle>
+                      <SheetDescription className="text-xs text-white/90">Phân hệ Quản lý Thi đua</SheetDescription>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2.5">
+                        <Trophy className="size-6 text-accent" />
+                        <SheetTitle className="text-base font-semibold text-white">Mặt Trận Tổ Quốc</SheetTitle>
+                      </div>
+                      <SheetDescription className="mt-1 text-xs text-white/90">Phân hệ Quản lý Thi đua</SheetDescription>
+                    </>
+                  )}
                 </SheetHeader>
                 <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3" aria-label="Điều hướng chính">
                   {navItems.map((item) => {
@@ -366,7 +468,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     );
                   })}
                 </nav>
-                {user && (
+                {user && !isAdminRoute && (
                   <div className="border-t border-border p-4">
                     <p className="truncate text-sm font-semibold text-foreground">{user.name}</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">{ROLE_LABELS[user.role]}</p>
@@ -535,8 +637,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-          <AdminApprovalTabs />
+        <main className={`min-h-0 flex-1 overflow-auto p-4 sm:p-6 ${isAdminRoute ? 'bg-[#F4F6F7]' : ''}`}>
+          {!isAdminM2ListRoute && <AdminApprovalTabs />}
           <Suspense fallback={<PageLoading overlay label="Đang tải trang…" />}>
             {children}
           </Suspense>

@@ -65,6 +65,8 @@ export interface DataTableColumnMeta {
   className?: string;
   /** Class chỉ áp dụng cho tiêu đề cột khi dùng biến thể danh sách. */
   headerClassName?: string;
+  /** Class bổ sung cho nút sắp xếp ở tiêu đề cột của biến thể danh sách. */
+  headerButtonClassName?: string;
   align?: 'left' | 'center' | 'right';
   sortable?: boolean;
   /** Không tự bọc Tooltip cho ô có input, button, hoặc nội dung tương tác. */
@@ -126,6 +128,8 @@ export interface DataTableProps<TData, TValue = unknown> {
   tableWrapperClassName?: string;
   /** Class cho container được tạo bên trong component Table. */
   tableContainerClassName?: string;
+  /** Giữ một cột của danh sách ở mép phải khi cuộn ngang. */
+  stickyRightColumnId?: string;
   /** Thanh hành động dùng chung, có thể dính ở đáy bảng. */
   footer?: ReactNode;
   /** Render toàn bộ hàng cho bảng nghiệp vụ có ô nhập liệu phức tạp. */
@@ -230,6 +234,7 @@ export function DataTable<TData, TValue = unknown>({
   flatTop = false,
   tableWrapperClassName,
   tableContainerClassName,
+  stickyRightColumnId,
   footer,
   renderRow,
   rowDragDrop,
@@ -279,6 +284,8 @@ export function DataTable<TData, TValue = unknown>({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const listHeaderInnerRef = useRef<HTMLDivElement>(null);
+  const listHeaderActionsRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
   const tableHeaderInnerRef = useRef<HTMLDivElement>(null);
   const [toolbarHeight, setToolbarHeight] = useState(0);
   const hasToolbar = Boolean(searchable || filters || inlineFilters || toolbar || toolbarLeading || enableColumnVisibility);
@@ -312,6 +319,25 @@ export function DataTable<TData, TValue = unknown>({
     observer.observe(toolbarElement);
     return () => observer.disconnect();
   }, [hasToolbar]);
+
+  useEffect(() => {
+    if (variant !== 'list' || !stickyRightColumnId) return;
+    const scrollContainer = listScrollRef.current;
+    const header = listHeaderInnerRef.current;
+    const pinnedHeader = listHeaderActionsRef.current;
+    if (!scrollContainer || !header || !pinnedHeader) return;
+
+    const updateHeaderPosition = () => {
+      const rightOffset = scrollContainer.clientWidth - pinnedHeader.offsetLeft - pinnedHeader.offsetWidth + scrollContainer.scrollLeft;
+      pinnedHeader.style.transform = `translateX(${rightOffset}px)`;
+    };
+
+    updateHeaderPosition();
+    const observer = new ResizeObserver(updateHeaderPosition);
+    observer.observe(scrollContainer);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [stickyRightColumnId, variant]);
 
   const columnsWithSelect = useMemo(() => {
     if (!enableRowSelection) return columns;
@@ -637,6 +663,7 @@ export function DataTable<TData, TValue = unknown>({
             const visibleHeaders = headerGroup.headers.filter((header) => header.column.getIsVisible());
             return visibleHeaders.map((header, idx, arr) => {
               const meta = header.column.columnDef.meta as DataTableColumnMeta | undefined;
+              const isPinnedRight = variant === 'list' && header.column.id === stickyRightColumnId;
               const alignClass = getAlignClass(meta?.align, idx === 0 ? 'left' : 'center');
               const canSort = meta?.sortable === true && header.column.getCanSort();
               const sortDirection = header.column.getIsSorted();
@@ -646,7 +673,8 @@ export function DataTable<TData, TValue = unknown>({
                   key={header.id}
                   role="columnheader"
                   aria-sort={sortDirection === 'asc' ? 'ascending' : sortDirection === 'desc' ? 'descending' : undefined}
-                  className={cn('relative min-w-0 h-12 box-border', meta?.className)}
+                  ref={isPinnedRight ? listHeaderActionsRef : undefined}
+                  className={cn('relative min-w-0 h-12 box-border', isPinnedRight && 'z-30 border-l border-white/30 bg-primary', meta?.className)}
                 >
                   {header.isPlaceholder ? null : (() => {
                     const headerContent = flexRender(header.column.columnDef.header, header.getContext());
@@ -664,6 +692,7 @@ export function DataTable<TData, TValue = unknown>({
                           onClick={header.column.getToggleSortingHandler()}
                         className={cn(
                           'flex h-full w-full cursor-pointer items-center gap-1.5 px-4 box-border text-primary-foreground transition-colors hover:text-primary-foreground/75',
+                          meta?.headerButtonClassName,
                           idx === 0 && (rowDragDrop ? 'pl-8' : 'pl-5'),
                           idx === arr.length - 1 && 'pr-5',
                           alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'flex-row-reverse justify-start' : 'justify-start',
@@ -696,10 +725,17 @@ export function DataTable<TData, TValue = unknown>({
         </div>
 
       <div
+        ref={listScrollRef}
         className="isolate overflow-x-auto"
         onScroll={(event) => {
           if (listHeaderInnerRef.current) {
             listHeaderInnerRef.current.style.transform = `translateX(-${event.currentTarget.scrollLeft}px)`;
+          }
+          const header = listHeaderInnerRef.current;
+          const pinnedHeader = listHeaderActionsRef.current;
+          if (header && pinnedHeader) {
+            const rightOffset = event.currentTarget.clientWidth - pinnedHeader.offsetLeft - pinnedHeader.offsetWidth + event.currentTarget.scrollLeft;
+            pinnedHeader.style.transform = `translateX(${rightOffset}px)`;
           }
         }}
       >
@@ -821,6 +857,7 @@ export function DataTable<TData, TValue = unknown>({
                       const value = flexRender(cell.column.columnDef.cell, cell.getContext());
                       const text = meta?.disableTooltip ? '' : extractCellText(value).trim();
                       const isFirst = idx === 0;
+                      const isPinnedRight = variant === 'list' && cell.column.id === stickyRightColumnId;
 
                       return (
                         <div
@@ -829,6 +866,7 @@ export function DataTable<TData, TValue = unknown>({
                             'relative flex items-center min-w-0 h-11 px-4 box-border',
                             isFirst && (rowDragDrop ? 'pl-8' : 'pl-5'),
                             idx === arr.length - 1 && 'pr-5',
+                            isPinnedRight && 'sticky right-0 z-10 border-l border-primary/15 bg-inherit',
                             alignClass === 'text-center' ? 'justify-center' : alignClass === 'text-right' ? 'justify-end' : 'justify-start',
                             meta?.className,
                           )}

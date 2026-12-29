@@ -12,6 +12,7 @@ import { Separator } from '@/components/ui/separator';
 import { useScoreStore } from '@/store/scoreStore';
 import { criteriaGroupsApi, getCriteriaApiError } from '@/features/admin/api/criteriaGroupsApi';
 import { formatVietnamDeadline, toVietnamDateTimeInput, toVietnamOffsetDateTime } from '@/lib/vietnamDateTime';
+import { useCanCriteria } from '@/hooks/useAuth';
 
 interface DeadlineExtensionManageDialogProps {
   open: boolean;
@@ -26,6 +27,8 @@ const toLocalInputValue = toVietnamDateTimeInput;
 export function DeadlineExtensionManageDialog({ open, onOpenChange, group }: DeadlineExtensionManageDialogProps) {
   const queryClient = useQueryClient();
   const localities = useScoreStore((state) => state.localities);
+  const canCriteria = useCanCriteria();
+  const canExtendDeadline = canCriteria('extend-deadline');
   const [wardCode, setWardCode] = useState('');
   const [deadline, setDeadline] = useState('');
   const [reason, setReason] = useState('');
@@ -36,7 +39,7 @@ export function DeadlineExtensionManageDialog({ open, onOpenChange, group }: Dea
   const extensionsQuery = useQuery({
     queryKey: extensionsKey,
     queryFn: () => criteriaGroupsApi.listDeadlineExtensions(groupId!),
-    enabled: open && Boolean(groupId),
+    enabled: open && Boolean(groupId) && canExtendDeadline,
   });
   const extensions = useMemo(() => extensionsQuery.data ?? [], [extensionsQuery.data]);
 
@@ -86,7 +89,7 @@ export function DeadlineExtensionManageDialog({ open, onOpenChange, group }: Dea
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!wardCode || !deadline) return;
+    if (!canExtendDeadline || !wardCode || !deadline) return;
     upsertMutation.mutate({
       wardCode,
       extendedDeadline: toVietnamOffsetDateTime(deadline)!,
@@ -134,7 +137,7 @@ export function DeadlineExtensionManageDialog({ open, onOpenChange, group }: Dea
             </div>
           </div>
           <div className="flex justify-end">
-            <Button type="submit" disabled={pending || !wardCode || !deadline}>
+            <Button type="submit" criteriaAction="extend-deadline" disabled={pending || !canExtendDeadline || !wardCode || !deadline} disabledReason={!canExtendDeadline ? 'Tài khoản không có quyền gia hạn nộp.' : undefined}>
               {upsertMutation.isPending ? 'Đang lưu…' : 'Lưu gia hạn'}
             </Button>
           </div>
@@ -161,11 +164,15 @@ export function DeadlineExtensionManageDialog({ open, onOpenChange, group }: Dea
                   </div>
                   <Button
                     type="button"
+                    criteriaAction="extend-deadline"
                     variant="ghost"
                     size="sm"
                     className="shrink-0 text-destructive hover:bg-destructive/10"
                     disabled={pending}
-                    onClick={() => revokeMutation.mutate(item.wardCode)}
+                    onClick={() => {
+                      if (!canExtendDeadline || pending) return;
+                      revokeMutation.mutate(item.wardCode);
+                    }}
                   >
                     <Trash2 className="size-4" /> Thu hồi
                   </Button>

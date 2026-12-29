@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AlertTriangle } from 'lucide-react';
 
-import type { Action } from '@/lib/rbac';
+import type { Action, CriteriaAction } from '@/lib/rbac';
 import type { ScoreState, Scope } from '@/types/rbac';
 
 interface ConfirmDialogProps {
@@ -26,6 +26,8 @@ interface ConfirmDialogProps {
   onConfirm: () => void;
   /** RBAC action for confirm button */
   action?: Action;
+  /** Scoped RBAC action for criteria management confirmations. */
+  criteriaAction?: CriteriaAction;
   state?: ScoreState;
   scope?: Scope;
   /** 2-step: yêu cầu nhập keyword để xác nhận */
@@ -43,6 +45,7 @@ export function ConfirmDialog({
   variant = 'default',
   onConfirm,
   action,
+  criteriaAction,
   state,
   scope,
   confirmKeyword,
@@ -101,6 +104,7 @@ export function ConfirmDialog({
             onClick={handleConfirm}
             disabled={!keywordMatch}
             action={action}
+            criteriaAction={criteriaAction}
             state={state}
             scope={scope}
           >

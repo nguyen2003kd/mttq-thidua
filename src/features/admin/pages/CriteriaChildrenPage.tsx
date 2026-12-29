@@ -18,7 +18,7 @@ import { useFileUpload } from '@/hooks/useFileUpload';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
 
 import { criteriaGroupsApi, getCriteriaApiError, type CriteriaApi } from '@/features/admin/api/criteriaGroupsApi';
-import { useAuthStore } from '@/store/authStore';
+import { useCanCriteria } from '@/hooks/useAuth';
 import { validateCriteriaApplication } from '@/features/admin/criteriaValidation';
 import type { CriteriaItem } from '@/types/domain';
 import { formatVietnamDeadlineAmPm, parseVietnamDateTime, toVietnamDateTimeInput, toVietnamOffsetDateTime } from '@/lib/vietnamDateTime';
@@ -55,7 +55,7 @@ function CriteriaItemDialog({ open, onOpenChange, item, readonly = false, parent
     }
     onSave({ name: name.trim(), maxScore, deadline: deadline || undefined, note: note.trim() || undefined });
   };
-  return <FormDialog open={open} onOpenChange={onOpenChange} title={readonly ? 'Xem tiêu chí con' : item ? 'Sửa tiêu chí con' : 'Thêm mới tiêu chí con'} description={groupApplied && item && !readonly ? 'Nhóm đã áp dụng: mọi thay đổi được ghi vào lịch sử và thông báo tới tất cả địa phương đang áp dụng.' : 'Nhập thông tin tiêu chí con.'} onSubmit={submit} submitLabel={readonly ? 'Đóng' : 'Lưu'} cancelLabel="Đóng" hideCancel={readonly} submitDisabled={saving}>
+  return <FormDialog open={open} onOpenChange={onOpenChange} title={readonly ? 'Xem tiêu chí con' : item ? 'Sửa tiêu chí con' : 'Thêm mới tiêu chí con'} description={groupApplied && item && !readonly ? 'Nhóm đã áp dụng: mọi thay đổi được ghi vào lịch sử và thông báo tới tất cả địa phương đang áp dụng.' : 'Nhập thông tin tiêu chí con.'} onSubmit={submit} submitLabel={readonly ? 'Đóng' : 'Lưu'} cancelLabel="Đóng" hideCancel={readonly} submitDisabled={saving} submitCriteriaAction={readonly ? undefined : item ? 'edit' : 'create'}>
     <div className="space-y-1.5"><Label htmlFor="child-name">Nội dung <span className="text-destructive">★</span></Label><Input id="child-name" value={name} onChange={(event) => setName(event.target.value)} disabled={readonly || saving} /></div>
     <div className="space-y-1.5"><Label htmlFor="child-score">Điểm chuẩn <span className="text-destructive">★</span></Label><Input id="child-score" type="number" min={0} step="any" value={score} onChange={(event) => setScore(event.target.value)} disabled={readonly || saving} /><p className="text-xs text-muted-foreground">Điểm thưởng tối đa trên mỗi tiêu chí con do kỳ thi đua quy định.</p></div>
     <div className="space-y-1.5"><Label htmlFor="child-deadline">Hạn nộp</Label><Input id="child-deadline" type="datetime-local" min={getCurrentLocalDateTime()} max={parentDeadlineInput || undefined} value={deadline} onChange={(event) => setDeadline(event.target.value)} disabled={readonly || saving} /><p className="text-xs text-muted-foreground">Không được quá hạn nộp của tiêu chí cha{parentDeadlineInput ? ` (${parentDeadlineInput.replace('T', ' ')})` : ''}.</p></div>
@@ -74,6 +74,7 @@ export default function CriteriaChildrenPage() {
   const [applyFiles, setApplyFiles] = useState<File[]>([]); const [applyError, setApplyError] = useState('');
   const [applyValidationMessage, setApplyValidationMessage] = useState('');
   const { uploading, uploadProgress } = useFileUpload();
+  const canCriteria = useCanCriteria();
   const { data: group, isLoading, error } = useQuery({ queryKey: dataQueryKey(getGetApiV1CriteriaGroupsIdQueryKey(id ?? '')), queryFn: () => criteriaGroupsApi.get(id!), enabled: Boolean(id) });
   const [sortBy, sortOrder] = sort.split('-') as ['createdAt' | 'content' | 'maxPoint' | 'deadline', 'asc' | 'desc'];
   const { data: criteriaPage, isLoading: isLoadingCriteria } = useQuery({
@@ -81,7 +82,12 @@ export default function CriteriaChildrenPage() {
     queryFn: () => criteriaGroupsApi.listCriteria(id!, { search: search || undefined, type: 'Standard', sortBy, sortOrder, page: 1, pageSize: 100 }),
     enabled: Boolean(id),
   });
-  const canDeleteCriteria = useAuthStore((state) => state.user?.role === 'SPECIALIST');
+  const canCreateCriteria = canCriteria('create');
+  const canEditCriteria = canCriteria('edit');
+  const canDeleteCriteria = canCriteria('delete');
+  const canApplyCriteria = canCriteria('assign');
+  const canManageChildren = canCriteria('manage-children');
+  const canReorderCriteria = canCriteria('reorder');
   const invalidateCriteria = () => invalidateQueryResources(queryClient, [
     getGetApiV1CriteriaGroupsQueryKey(),
     apiQueryKey({}, { url: '/api/v1/criteria' }),
@@ -111,9 +117,9 @@ export default function CriteriaChildrenPage() {
     onError: (apiError) => toast.error(getCriteriaApiError(apiError)),
   });
   const isCanonicalOrder = sortBy === 'createdAt' && !search;
-  const canReorder = Boolean(group) && group!.status !== 'Published' && isCanonicalOrder && !reorderMutation.isPending;
+  const canReorder = canManageChildren && canReorderCriteria && Boolean(group) && group!.status !== 'Published' && isCanonicalOrder && !reorderMutation.isPending;
   const handleReorder = (draggedId: string, targetId: string, position: 'before' | 'after') => {
-    if (!canReorder) return;
+    if (!canReorder || !canManageChildren) return;
     const ids = criteria.map((item) => item.id);
     const from = ids.indexOf(draggedId);
     const to = ids.indexOf(targetId);
@@ -168,6 +174,7 @@ export default function CriteriaChildrenPage() {
   const pointValidation = validateCriteriaApplication(group.maxPoint, appliedCriteria.map((item) => item.maxScore));
   const canApply = group.status === 'Draft' && pointValidation.success;
   const openCreateEditor = () => {
+    if (!canCreateCriteria || !canManageChildren || group.status === 'Published') return;
     if (Math.round(criteriaMaxPointTotal * 100) >= Math.round(group.maxPoint * 100)) {
       const message = criteriaMaxPointTotal > group.maxPoint
         ? `Tổng điểm tối đa của các tiêu chí con (${criteriaMaxPointTotal}) đã vượt quá ${group.maxPoint} điểm của nhóm tiêu chí.`
@@ -179,6 +186,7 @@ export default function CriteriaChildrenPage() {
   };
   const saveItem = async (value: Omit<CriteriaItem, 'id' | 'order' | 'updatedAt'>) => {
     const current = editor?.item; const siblingTotal = groupCriteria.filter((item) => item.id !== current?.id).reduce((sum, item) => sum + item.maxScore, 0);
+    if (!canManageChildren || group.status === 'Published' || current?.status === 'Deleted' || (current ? !canEditCriteria : !canCreateCriteria)) return;
     if (siblingTotal + value.maxScore > group.maxPoint) return toast.error(`Tổng điểm tiêu chí (${siblingTotal + value.maxScore}) không được vượt quá ${group.maxPoint} điểm của nhóm.`);
     setSaving(true);
     try {
@@ -190,6 +198,7 @@ export default function CriteriaChildrenPage() {
     } catch (apiError) { toast.error(getCriteriaApiError(apiError)); } finally { setSaving(false); }
   };
   const apply = async () => {
+    if (!canApplyCriteria || group.status !== 'Draft') return;
     setSaving(true);
     try {
       const latestGroup = await queryClient.fetchQuery({
@@ -197,6 +206,10 @@ export default function CriteriaChildrenPage() {
         queryFn: () => criteriaGroupsApi.get(group.id),
         staleTime: 0,
       });
+      if (latestGroup.status !== 'Draft') {
+        toast.error('Chỉ nhóm tiêu chí ở trạng thái Nháp mới có thể áp dụng.');
+        return;
+      }
       const validation = validateCriteriaApplication(
         latestGroup.maxPoint,
         latestGroup.criteria.filter((item) => item.status === 'Applied').map((item) => item.maxPoint),
@@ -220,6 +233,7 @@ export default function CriteriaChildrenPage() {
     catch (apiError) { toast.error(getCriteriaApiError(apiError)); } finally { setSaving(false); }
   };
   const openApplyDialog = () => {
+    if (!canApplyCriteria || group.status !== 'Draft') return;
     const validation = validateCriteriaApplication(group.maxPoint, appliedCriteria.map((item) => item.maxScore));
     if (!validation.success) {
       setApplyValidationMessage(validation.message ?? 'Không thể áp dụng nhóm tiêu chí.');
@@ -278,31 +292,36 @@ export default function CriteriaChildrenPage() {
         onClearFilters={sort !== 'createdAt-desc' ? () => setSort('createdAt-desc') : undefined}
         toolbar={(
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="info" hideWhen={!selected} disabled={!selected} disabledReason="Chọn một tiêu chí con để xem." onClick={() => selected && setEditor({ item: selected, readonly: true })}><Eye className="size-4" />Xem</Button>
-            <Button variant="edit" hideWhen={!selected} disabled={!selected || selected.status === 'Deleted' || group.status === 'Published'} disabledReason={!selected ? 'Chọn một tiêu chí con để chỉnh sửa.' : selected.status === 'Deleted' ? 'Tiêu chí đã vô hiệu, không thể chỉnh sửa.' : group.status === 'Published' ? 'Nhóm tiêu chí đã công bố, không thể chỉnh sửa tiêu chí con.' : undefined} onClick={() => selected && selected.status !== 'Deleted' && group.status !== 'Published' && setEditor({ item: selected, readonly: false })}><Pencil className="size-4" />Sửa</Button>
+             <Button variant="info" criteriaAction="view" hideWhen={!selected} disabled={!selected} disabledReason="Chọn một tiêu chí con để xem." onClick={() => selected && setEditor({ item: selected, readonly: true })}><Eye className="size-4" />Xem</Button>
+             <Button variant="edit" criteriaAction="edit" hideWhen={!selected} disabled={!selected || !canEditCriteria || !canManageChildren || selected.status === 'Deleted' || group.status === 'Published'} disabledReason={!selected ? 'Chọn một tiêu chí con để chỉnh sửa.' : !canEditCriteria || !canManageChildren ? 'Tài khoản không có quyền sửa tiêu chí con.' : selected.status === 'Deleted' ? 'Tiêu chí đã vô hiệu, không thể chỉnh sửa.' : group.status === 'Published' ? 'Nhóm tiêu chí đã công bố, không thể chỉnh sửa tiêu chí con.' : undefined} onClick={() => selected && selected.status !== 'Deleted' && group.status !== 'Published' && setEditor({ item: selected, readonly: false })}><Pencil className="size-4" />Sửa</Button>
             <Button
               variant="destructive"
               hideWhen={!selected}
-              disabled={!selected || selected.status === 'Deleted' || !canDeleteCriteria || (group.status !== 'Draft' && group.status !== 'Applied') || groupCriteria.length <= 1 || deleteMutation.isPending}
-              disabledReason={!selected ? 'Chọn một tiêu chí con để xóa.' : selected.status === 'Deleted' ? 'Tiêu chí đã vô hiệu.' : !canDeleteCriteria ? 'Chỉ Chuyên viên phụ trách thi đua khen thưởng được xóa tiêu chí.' : group.status !== 'Draft' && group.status !== 'Applied' ? 'Không thể xóa tiêu chí sau khi nhóm đã đóng hoặc công bố.' : groupCriteria.length <= 1 ? 'Nhóm cần còn ít nhất một tiêu chí con.' : deleteMutation.isPending ? 'Đang xóa tiêu chí.' : undefined}
-              onClick={() => { if (selected && selected.status !== 'Deleted' && canDeleteCriteria) setDeleteOpen(true); }}
+               criteriaAction="delete"
+               disabled={!selected || selected.status === 'Deleted' || !canDeleteCriteria || !canManageChildren || (group.status !== 'Draft' && group.status !== 'Applied') || groupCriteria.length <= 1 || deleteMutation.isPending}
+               disabledReason={!selected ? 'Chọn một tiêu chí con để xóa.' : selected.status === 'Deleted' ? 'Tiêu chí đã vô hiệu.' : !canDeleteCriteria || !canManageChildren ? 'Tài khoản không có quyền xóa tiêu chí con.' : group.status !== 'Draft' && group.status !== 'Applied' ? 'Không thể xóa tiêu chí sau khi nhóm đã đóng hoặc công bố.' : groupCriteria.length <= 1 ? 'Nhóm cần còn ít nhất một tiêu chí con.' : deleteMutation.isPending ? 'Đang xóa tiêu chí.' : undefined}
+               onClick={() => { if (selected && selected.status !== 'Deleted' && canDeleteCriteria && canManageChildren) setDeleteOpen(true); }}
             >
               <Trash2 className="size-4" />Xóa
             </Button>
-            <Button
-              variant="success"
-              disabled={group.status === 'Published'}
-              disabledReason={group.status === 'Published' ? 'Nhóm tiêu chí đã công bố, không thể thêm tiêu chí con mới.' : undefined}
+             <Button
+               variant="success"
+               criteriaAction="create"
+               disabled={!canCreateCriteria || !canManageChildren || group.status === 'Published'}
+               disabledReason={!canCreateCriteria || !canManageChildren ? 'Tài khoản không có quyền thêm tiêu chí con.' : group.status === 'Published' ? 'Nhóm tiêu chí đã công bố, không thể thêm tiêu chí con mới.' : undefined}
               onClick={openCreateEditor}
             ><Plus className="size-4" />Thêm mới</Button>
             <Button
-              disabled={!canApply}
-              disabledReason={
-                group.status !== 'Draft'
+               criteriaAction="assign"
+               disabled={!canApply || !canApplyCriteria}
+               disabledReason={
+                 !canApplyCriteria
+                   ? 'Tài khoản không có quyền áp dụng.'
+                   : group.status !== 'Draft'
                   ? 'Chỉ nhóm tiêu chí ở trạng thái Nháp mới có thể áp dụng.'
                   : pointValidation.message ?? undefined
               }
-              onClick={() => { if (canApply) openApplyDialog(); }}
+               onClick={() => { if (canApply && canApplyCriteria) openApplyDialog(); }}
             >
               <Send className="size-4" />Áp dụng tiêu chí cho địa phương
             </Button>
@@ -323,9 +342,22 @@ export default function CriteriaChildrenPage() {
         : `Bạn có chắc muốn xóa tiêu chí “${selected.name}” (${selected.maxScore} điểm)? Tiêu chí sẽ chuyển sang trạng thái Vô hiệu, dữ liệu điểm và lịch sử vẫn được giữ lại. Tổng điểm tối đa của nhóm vẫn giữ nguyên ${group.maxPoint} điểm.`)
         : 'Chọn tiêu chí cần xóa.'}
       confirmLabel={deleteMutation.isPending ? 'Đang xóa…' : 'Xóa tiêu chí'}
-      cancelLabel="Hủy"
-      variant="destructive"
-      onConfirm={() => { if (selected && canDeleteCriteria) deleteMutation.mutate(selected.id); }}
+       cancelLabel="Hủy"
+       variant="destructive"
+       criteriaAction="delete"
+       onConfirm={() => {
+         if (
+           selected
+           && canDeleteCriteria
+           && canManageChildren
+           && !deleteMutation.isPending
+           && selected.status !== 'Deleted'
+           && (group.status === 'Draft' || group.status === 'Applied')
+           && groupCriteria.length > 1
+         ) {
+           deleteMutation.mutate(selected.id);
+         }
+       }}
     />
     <FormDialog
       open={applyOpen}
@@ -342,7 +374,7 @@ export default function CriteriaChildrenPage() {
       }}
       submitLabel="Áp dụng"
       cancelLabel="Đóng"
-      submitAction="assign"
+       submitCriteriaAction="assign"
       submitDisabled={saving || uploading}
       size="max-w-xl sm:max-w-xl"
     >

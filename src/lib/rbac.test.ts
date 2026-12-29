@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { can, canAccessRoute, defaultRouteForRole, rolesForPath } from './rbac';
+import { can, canAccessRoute, canCriteria, defaultRouteForRole, rolesForPath } from './rbac';
 import type { AuthUser, Role } from '@/types/rbac';
 
 const mk = (role: Role, extra: Partial<AuthUser> = {}): AuthUser => ({ id: 'u1', name: 'Người dùng', role, ...extra });
@@ -24,10 +24,20 @@ describe('RBAC năm vai trò', () => {
   });
 
   it('route guard dùng đúng năm vai trò', () => {
-    expect(rolesForPath('/chuyen-vien/tieu-chi')).toEqual(['SPECIALIST']);
+    expect(rolesForPath('/chuyen-vien/tieu-chi')).toEqual(['SPECIALIST', 'ADMIN']);
     expect(rolesForPath('/dia-phuong/tieu-chi')).toEqual(['LOCAL']);
     expect(canAccessRoute('COUNCIL', '/thi-dua/duyet/hoi-dong-tdkt')).toBe(true);
     expect(canAccessRoute('LOCAL', '/thi-dua/lich-su-thay-doi/loc-1')).toBe(false);
+  });
+
+  it('ADMIN chỉ có quyền quản lý riêng trong Bảng tiêu chí', () => {
+    expect(can(mk('ADMIN'), 'create')).toBe(false);
+    expect(can(mk('ADMIN'), 'delete')).toBe(false);
+    expect(canCriteria(mk('ADMIN'), 'create')).toBe(true);
+    expect(canCriteria(mk('ADMIN'), 'manage-children')).toBe(true);
+    expect(canCriteria(mk('ADMIN'), 'extend-deadline')).toBe(true);
+    expect(canCriteria(mk('LOCAL'), 'create')).toBe(false);
+    expect(canCriteria(mk('REVIEWER'), 'edit')).toBe(false);
   });
 
   it.each([
