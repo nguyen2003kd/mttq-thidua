@@ -422,6 +422,8 @@ function LocalityCriteriaDialog({
     </div>
   );
 
+  const reviewing = Boolean(selectedSubmission && canReview);
+  const leaveGuard = useRef<((leave: () => void) => void) | null>(null);
   const closeDialog = () => {
     setSelectedSubmissionId(null);
     onClose();
@@ -439,13 +441,28 @@ function LocalityCriteriaDialog({
     ?? locality?.localityId
     ?? '';
 
+  const requestLeave = (leave: () => void) => {
+    if (leaveGuard.current) leaveGuard.current(leave);
+    else leave();
+  };
   return (
-    <Dialog open={Boolean(locality)} onOpenChange={(open) => { if (!open) closeDialog(); }}>
+    <Dialog open={Boolean(locality)} onOpenChange={(open) => { if (!open) requestLeave(closeDialog); }}>
       <DialogContent className={cn(
-        'flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0',
-        selectedSubmission && canReview ? 'h-[calc(100dvh-2rem)] sm:max-w-[1880px]' : selectedSubmission ? 'sm:max-w-[1440px]' : 'sm:max-w-6xl',
+        'flex max-w-none flex-col gap-0 overflow-hidden p-0',
+        reviewing
+          ? 'h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] rounded-[10px] sm:h-[calc(100dvh-4rem)] sm:w-[calc(100vw-4rem)] sm:max-w-none'
+          : cn('max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)]', selectedSubmission ? 'sm:max-w-[1440px]' : 'sm:max-w-6xl'),
       )}>
-        <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12 sm:px-6">
+        {reviewing ? (
+          <DialogHeader className="shrink-0 gap-1 border-b px-5 py-3 pr-12 text-left">
+            <DialogDescription className="flex items-center gap-2 text-xs">
+              <span className="truncate">{locality?.localityName}</span><ChevronRight className="size-3 shrink-0" />
+              <button className="shrink-0 hover:underline" onClick={() => requestLeave(showGroups)}>Nhóm tiêu chí</button>
+              <ChevronRight className="size-3 shrink-0" /><span className="truncate font-medium text-foreground">{selectedGroupName}</span>
+            </DialogDescription>
+            <DialogTitle className="text-lg font-semibold">Thẩm định: {selectedGroupName}</DialogTitle>
+          </DialogHeader>
+        ) : <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12 sm:px-6">
           <DialogTitle>
             {selectedGroupName ?? "Nhóm tiêu chí của " + (locality?.localityName ?? "")}
           </DialogTitle>
@@ -456,20 +473,20 @@ function LocalityCriteriaDialog({
                 : "Xem chi tiết điểm từng tiêu chí con của " + (locality?.localityName ?? "") + "."
               : "Chọn một nhóm tiêu chí để xem các tiêu chí con và điểm chấm."}
           </DialogDescription>
-        </DialogHeader>
+        </DialogHeader>}
 
-        <div key={selectedSubmissionId ?? "groups"} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        <div key={selectedSubmissionId ?? "groups"} className={reviewing ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"}>
           {selectedSubmission ? (
-            <div className="space-y-4">
-              <Button type="button" variant="back" onClick={showGroups}>
+            <div className={reviewing ? "flex min-h-0 flex-1 flex-col" : "space-y-4"}>
+              {!canReview && <Button type="button" variant="back" onClick={showGroups}>
                 <ArrowLeft className="size-4" />
                 Tất cả nhóm tiêu chí
-              </Button>
+              </Button>}
 
               {canReview ? (
                 <Suspense fallback={<div role="status" className="flex min-h-64 items-center justify-center text-sm text-muted-foreground">Đang tải chi tiết chấm điểm…</div>}>
                   <EmbeddedSpecialistReviewPage
-                    embeddedDetail={{ localityId: embeddedLocalityId, criteriaGroupId: selectedSubmission.criteriaGroupId }}
+                    embeddedDetail={{ groupNumber: selectedGroupIndex + 1, closeDialog, leaveGuard, localityId: embeddedLocalityId, criteriaGroupId: selectedSubmission.criteriaGroupId }}
                   />
                 </Suspense>
               ) : comparisonContent}
@@ -525,9 +542,9 @@ function LocalityCriteriaDialog({
           )}
         </div>
 
-        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border bg-card px-5 py-3 sm:px-6">
+        {!reviewing && <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border bg-card px-5 py-3 sm:px-6">
           <Button type="button" variant="outline" onClick={closeDialog}>Đóng</Button>
-        </DialogFooter>
+        </DialogFooter>}
       </DialogContent>
     </Dialog>
   );

@@ -166,15 +166,13 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
   });
 
   const periodMutationPending = updateMutation.isPending || deleteMutation.isPending;
-  const canEditPeriod = can('edit');
-  const canDeletePeriod = can('delete');
 
+  // Chỉ nhánh ADMIN trên route quản trị dùng các thao tác sửa và xóa kỳ nháp này.
   const openEdit = useCallback((period: PeriodApi) => {
-    if (!can('edit')) return;
     setSelected(period);
     setForm(getPeriodForm(period));
     setEditOpen(true);
-  }, [can]);
+  }, []);
 
   const columns = useMemo<ColumnDef<PeriodApi>[]>(() => [
     {
@@ -222,7 +220,7 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
       ),
       meta: { align: 'center', sortable: true, list: { width: '140px' } },
     },
-    ...(canEditPeriod || canDeletePeriod ? [{
+    {
       id: 'actions',
       header: 'Thao tác',
       enableSorting: false,
@@ -237,24 +235,20 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
           >
-            {canEditPeriod && (
+            <Button
+              variant="outline"
+              size="sm"
+              className={secondaryButtonClass}
+              disabled={periodMutationPending}
+              onClick={() => openEdit(period)}
+            >
+              <Pencil className="size-3.5" />
+              Sửa
+            </Button>
+            {rowNextStatus && (
               <Button
                 variant="outline"
                 size="sm"
-                action="edit"
-                className={secondaryButtonClass}
-                disabled={periodMutationPending}
-                onClick={() => openEdit(period)}
-              >
-                <Pencil className="size-3.5" />
-                Sửa
-              </Button>
-            )}
-            {canEditPeriod && rowNextStatus && (
-              <Button
-                variant="outline"
-                size="sm"
-                action="edit"
                 className={rowNextStatus === 'Closed' ? dangerButtonClass : secondaryButtonClass}
                 disabled={periodMutationPending}
                 onClick={() => {
@@ -265,23 +259,20 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
                 {rowNextStatus === 'Closed' ? 'Kết thúc kỳ' : 'Mở lại kỳ'}
               </Button>
             )}
-            {canDeletePeriod && (
-              <Button
-                variant="outline"
-                size="sm"
-                action="delete"
-                className={dangerButtonClass}
-                disabled={period.status !== 'Draft' || periodMutationPending}
-                disabledReason={period.status !== 'Draft' ? 'Chỉ có thể xóa kỳ thi đua ở trạng thái Nháp.' : undefined}
-                onClick={() => {
-                  setSelected(period);
-                  setDeleteOpen(true);
-                }}
-              >
-                <Trash2 className="size-3.5" />
-                Xóa
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className={dangerButtonClass}
+              disabled={period.status !== 'Draft' || periodMutationPending}
+              disabledReason={period.status !== 'Draft' ? 'Chỉ có thể xóa kỳ thi đua ở trạng thái Nháp.' : undefined}
+              onClick={() => {
+                setSelected(period);
+                setDeleteOpen(true);
+              }}
+            >
+              <Trash2 className="size-3.5" />
+              Xóa
+            </Button>
           </div>
         );
       },
@@ -289,10 +280,10 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
         align: 'right',
         disableTooltip: true,
         className: 'sticky right-0 z-10 shadow-[-6px_0_8px_-8px_rgba(31,27,26,0.32)]',
-        list: { width: canEditPeriod ? (canDeletePeriod ? '280px' : '220px') : '132px' },
+        list: { width: '280px' },
       },
-    }] : []),
-  ], [canDeletePeriod, canEditPeriod, openEdit, periodMutationPending]);
+    },
+  ], [openEdit, periodMutationPending]);
 
   const savedForm = editOpen && selected ? getPeriodForm(selected) : null;
   const editChanged = savedForm !== null && (
@@ -315,14 +306,14 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
 
   const handleEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || !can('edit') || !editChanged || periodMutationPending) return;
+    if (!selected || !editChanged || periodMutationPending) return;
     const payload = buildPayload(selected);
     if (payload) updateMutation.mutate({ id: selected.id, payload });
   };
 
   const nextStatus = selected?.status === 'Active' ? 'Closed' : selected?.status === 'Closed' ? 'Active' : null;
   const handleStatusChange = () => {
-    if (!selected || !can('edit') || !statusAction || statusAction !== nextStatus || periodMutationPending) return;
+    if (!selected || !statusAction || statusAction !== nextStatus || periodMutationPending) return;
     const { id, startYear, endYear, name, scoringConfigId, maxBonusPointPerPeriod, maxBonusPointPerCriteria } = selected;
     if (!scoringConfigId) {
       toast.error('Kỳ thi đua không có cấu hình điểm để giữ nguyên khi lưu.');
@@ -446,7 +437,7 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
         data={periods}
         columns={columns}
         variant="list"
-        stickyRightColumnId={canEditPeriod || canDeletePeriod ? 'actions' : undefined}
+        stickyRightColumnId="actions"
         className="[&_.grid[data-state=selected]]:bg-primary/15 [&_.grid[class~='bg-primary/10']]:shadow-[inset_3px_0_0_hsl(var(--primary))] [&_[role=columnheader]:last-child]:bg-primary [&_.grid>div:last-child]:bg-card [&_.grid[data-state=selected]>div:last-child]:bg-primary/15"
         columnVisibilityStorageKey="table:name|startYear|endYear|scoringConfigName|bonusLimits|status"
         getRowId={(row) => row.id}
@@ -514,7 +505,7 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
         description={selected?.name}
         onSubmit={handleEdit}
         submitLabel="Lưu"
-        submitAction="edit"
+        submitVariant="default"
         submitDisabled={!editChanged || periodMutationPending}
         size="max-w-lg sm:max-w-lg [&_[data-slot=dialog-footer]_button:disabled]:opacity-50"
       >
@@ -552,7 +543,7 @@ function AdminPeriodManagementPage({ embedded = false }: { embedded?: boolean })
         confirmLabel="Xóa kỳ"
         variant="destructive"
         onConfirm={() => {
-          if (selected?.status === 'Draft' && can('delete') && !deleteMutation.isPending) deleteMutation.mutate(selected.id);
+          if (selected?.status === 'Draft' && !periodMutationPending) deleteMutation.mutate(selected.id);
         }}
       />
 

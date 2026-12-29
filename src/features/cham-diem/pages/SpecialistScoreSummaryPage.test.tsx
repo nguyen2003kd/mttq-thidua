@@ -1,13 +1,24 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clustersApi } from '@/features/admin/api/clustersApi';
 import { periodsApi, type PeriodApi } from '@/features/admin/api/periodsApi';
 import { resultPublicationApi } from '@/features/duyet/api/resultPublicationApi';
+import * as emulationClassification from '@/lib/emulationClassification';
 import { useAuthStore } from '@/store/authStore';
 import { specialistApi, type SubmissionApi, type SubmissionResultItem } from '../api/specialistApi';
 import SpecialistScoreSummaryPage from './SpecialistScoreSummaryPage';
+
+// Keep the real auth store, with an empty and synchronous persistence layer.
+vi.mock('@/utils/storage', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/storage')>(),
+  createStorage: () => ({
+    getItem: () => ({ state: {} }),
+    setItem: () => undefined,
+    removeItem: () => undefined,
+  }),
+}));
 
 vi.mock('./SpecialistReviewPage', () => ({
   default: ({ embeddedDetail }: {
@@ -26,7 +37,7 @@ class ResizeObserverStub {
   disconnect() {}
 }
 
-const result: SubmissionResultItem = {
+const result = {
   id: 'result-1',
   submissionId: 'submission-1',
   criteriaId: 'criterion-1',
@@ -43,7 +54,7 @@ const result: SubmissionResultItem = {
   files: [],
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: null,
-};
+} satisfies SubmissionResultItem;
 
 const submission: SubmissionApi = {
   id: 'submission-1',
@@ -103,10 +114,40 @@ function prepareQueries(periods: PeriodApi[] = []) {
     pageSize: 100,
   });
   vi.spyOn(clustersApi, 'list').mockResolvedValue([]);
+  vi.spyOn(emulationClassification, 'fetchScoringConfigs').mockResolvedValue([]);
+  vi.spyOn(resultPublicationApi, 'getOverview').mockImplementation((periodId) => Promise.resolve({
+    periodId,
+    periodName: periods.find((period) => period.id === periodId)?.name ?? '',
+    totalLocalities: 0,
+    localitiesWithData: 0,
+    localitiesCompleted: 0,
+    localitiesRequiresRevision: 0,
+    localitiesNotSubmitted: 0,
+    totalCurrentPoint: 0,
+    totalMaxPoint: 0,
+    completionRate: 0,
+    isPublished: false,
+    publishedBy: null,
+    publishedByName: null,
+    publishedAt: null,
+    criteriaGroups: [],
+  }));
+}
+
+let queryClient: QueryClient;
+const unexpectedRequests: string[] = [];
+
+function signInAs(role: 'SPECIALIST' | 'REVIEWER') {
+  const id = 'summary-test-user';
+  useAuthStore.getState().setStore({
+    id,
+    user: { id, name: 'Chuyên viên kiểm thử', role },
+    roles: [role],
+    access_token: 'summary-test-token',
+  });
 }
 
 function renderPage(readOnly = false, initialEntry = '/chuyen-vien/tong-hop-cham-diem') {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -116,21 +157,37 @@ function renderPage(readOnly = false, initialEntry = '/chuyen-vien/tong-hop-cham
   );
 }
 
+beforeEach(() => {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  unexpectedRequests.length = 0;
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+  // Query errors can be swallowed by a fallback UI, so also assert these calls never happen.
+  vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(() => {
+    unexpectedRequests.push('XMLHttpRequest');
+    throw new Error('Unexpected XMLHttpRequest in score summary test');
+  });
+  vi.stubGlobal('fetch', vi.fn(() => {
+    unexpectedRequests.push('fetch');
+    throw new Error('Unexpected fetch in score summary test');
+  }));
+  signInAs('SPECIALIST');
+});
+
 afterEach(() => {
   cleanup();
+  queryClient.clear();
+  useAuthStore.getState().resetStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  useAuthStore.getState().resetStore();
+  expect(unexpectedRequests).toEqual([]);
 });
 
 describe('SpecialistScoreSummaryPage period filter', () => {
   it('defaults to the period with the most recent updatedAt', async () => {
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     prepareQueries([
       makePeriod('period-latest-update', 2025, 2026, 'Closed', '2026-06-02T00:00:00.000Z'),
       makePeriod('period-latest-start-year', 2027, 2028, 'Active', '2026-06-01T00:00:00.000Z'),
     ]);
-    useAuthStore.setState({ user: { id: 'specialist-1', name: 'Chuyên viên', role: 'SPECIALIST' } });
     renderPage();
 
     expect(await screen.findByRole('combobox', { name: 'Kỳ thi đua: 2025-2026' })).toBeInTheDocument();
@@ -147,12 +204,10 @@ describe('SpecialistScoreSummaryPage period filter', () => {
   });
 
   it('uses createdAt as a fallback when updatedAt is null', async () => {
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     prepareQueries([
       makePeriod('period-updated', 2027, 2028, 'Active', '2026-06-01T00:00:00.000Z'),
       makePeriod('period-created-latest', 2025, 2026, 'Closed', null, '2026-06-02T00:00:00.000Z'),
     ]);
-    useAuthStore.setState({ user: { id: 'specialist-1', name: 'Chuyên viên', role: 'SPECIALIST' } });
     renderPage();
 
     expect(await screen.findByRole('combobox', { name: 'Kỳ thi đua: 2025-2026' })).toBeInTheDocument();
@@ -163,12 +218,10 @@ describe('SpecialistScoreSummaryPage period filter', () => {
   });
 
   it('preserves a period explicitly selected in the URL', async () => {
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     prepareQueries([
       makePeriod('period-active', 2025, 2026, 'Active'),
       makePeriod('period-latest', 2027, 2028, 'Closed'),
     ]);
-    useAuthStore.setState({ user: { id: 'specialist-1', name: 'Chuyên viên', role: 'SPECIALIST' } });
     renderPage(false, '/chuyen-vien/tong-hop-cham-diem?periodFilter=period-active');
 
     expect(await screen.findByRole('combobox', { name: 'Kỳ thi đua: 2025-2026' })).toBeInTheDocument();
@@ -179,7 +232,6 @@ describe('SpecialistScoreSummaryPage period filter', () => {
   });
 
   it('passes the selected period to the publication dialog and locks its period selector', async () => {
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     const periods = [
       makePeriod('period-active', 2025, 2026, 'Active'),
       makePeriod('period-latest', 2027, 2028, 'Closed'),
@@ -199,9 +251,9 @@ describe('SpecialistScoreSummaryPage period filter', () => {
       unpublishedLocalityGroups: [],
     });
     vi.spyOn(resultPublicationApi, 'getCriteriaGroups').mockResolvedValue([]);
-    useAuthStore.setState({ user: { id: 'specialist-1', name: 'Chuyên viên', role: 'SPECIALIST' } });
     renderPage(false, '/chuyen-vien/tong-hop-cham-diem?periodFilter=period-active');
 
+    await waitFor(() => expect(resultPublicationApi.getOverview).toHaveBeenCalledWith('period-active'));
     fireEvent.click(await screen.findByRole('button', { name: 'Công bố kết quả' }));
     const dialog = await screen.findByRole('dialog', { name: 'Xác nhận công bố kết quả' });
     const periodSelector = await within(dialog).findByRole('combobox');
@@ -214,15 +266,16 @@ describe('SpecialistScoreSummaryPage period filter', () => {
 
 describe('SpecialistScoreSummaryPage detail modal', () => {
   it('opens the selected group directly in specialist review without a comparison tab', async () => {
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     prepareQueries();
-    useAuthStore.setState({ user: { id: 'reviewer-1', name: 'Chuyên viên duyệt', role: 'REVIEWER' } });
+    signInAs('REVIEWER');
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: /Phường Trảng Dài/ }));
+    const locality = await screen.findByRole('button', { name: /Phường Trảng Dài/ });
+    expect(screen.queryByRole('button', { name: 'Công bố kết quả' })).not.toBeInTheDocument();
+    fireEvent.click(locality);
     fireEvent.click(await screen.findByRole('button', { name: /An ninh trật tự/ }));
-    expect(await screen.findByRole('dialog')).toHaveClass('h-[calc(100dvh-2rem)]');
-    expect(screen.getByRole('dialog')).toHaveClass('sm:max-w-[1880px]');
+    expect(await screen.findByRole('dialog')).toHaveClass('h-[calc(100dvh-1rem)]', 'w-[calc(100vw-1rem)]');
+    expect(screen.getByRole('dialog')).toHaveClass('sm:h-[calc(100dvh-4rem)]', 'sm:w-[calc(100vw-4rem)]', 'rounded-[10px]');
     expect(await screen.findByTestId('embedded-specialist-review')).toHaveAttribute('data-locality-id', '26362');
     expect(screen.getByTestId('embedded-specialist-review')).toHaveAttribute('data-group-id', 'group-1');
     expect(screen.queryByRole('tab', { name: 'Đối chiếu điểm' })).not.toBeInTheDocument();
@@ -230,17 +283,19 @@ describe('SpecialistScoreSummaryPage detail modal', () => {
   });
 
   it('does not offer review actions from a read-only summary route', async () => {
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     prepareQueries();
-    useAuthStore.setState({ user: { id: 'specialist-1', name: 'Chuyên viên', role: 'SPECIALIST' } });
     renderPage(true);
 
-    fireEvent.click(await screen.findByRole('button', { name: /Phường Trảng Dài/ }));
+    const locality = await screen.findByRole('button', { name: /Phường Trảng Dài/ });
+    expect(screen.queryByRole('button', { name: 'Công bố kết quả' })).not.toBeInTheDocument();
+    fireEvent.click(locality);
     fireEvent.click(await screen.findByRole('button', { name: /An ninh trật tự/ }));
 
     expect(screen.queryByRole('tab', { name: 'Thẩm định' })).not.toBeInTheDocument();
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveClass('sm:max-w-[1440px]');
     expect(await within(dialog).findByRole('columnheader', { name: /Địa phương đề xuất/ })).toHaveClass('whitespace-normal');
+    expect(within(dialog).getByText('Tổ chức tuyên truyền pháp luật')).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('embedded-specialist-review')).not.toBeInTheDocument();
   });
 });

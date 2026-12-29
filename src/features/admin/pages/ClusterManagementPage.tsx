@@ -31,6 +31,7 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
   const queryClient = useQueryClient();
   const can = useCan();
   const canCreate = can('create');
+  // Màn ADMIN cho phép gán, gỡ phường/xã; sửa tên và ghi chú cụm vẫn dùng quyền chung.
   const canEdit = can('edit');
   const canDelete = can('delete');
   const { filters: { clusterSearch: search }, setters: { clusterSearch: setSearch } } = useQueryFilters({ clusterSearch: '' });
@@ -257,7 +258,7 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
   );
   const canAssignWard = availableWardsQuery.isSuccess && assignableWards.some((ward) => ward.code === assignWardCode);
   const pendingRemovalConfirmation = removeWardCodes.filter((code) => !confirmedRemoveWardCodes.includes(code));
-  const hasDetailsChanges = Boolean(selected) && (
+  const hasDetailsChanges = canEdit && Boolean(selected) && (
     eName.trim() !== selected?.name ||
     (getMeaningfulClusterNote(eDescription) || null) !== (getMeaningfulClusterNote(selected?.description ?? null) || null)
   );
@@ -324,8 +325,8 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
 
   const handleEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit || editPending) return;
-    if (!selected || !eName.trim()) { toast.error('Vui lòng nhập tên cụm.'); return; }
+    if (!selected || editPending) return;
+    if (hasDetailsChanges && !eName.trim()) { toast.error('Vui lòng nhập tên cụm.'); return; }
     if (!hasChanges) { toast.info('Chưa có thay đổi để lưu.'); return; }
     const description = getMeaningfulClusterNote(eDescription) || null;
     const confirmedWards = [
@@ -341,13 +342,13 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
   };
 
   const handleStageWard = () => {
-    if (!selected || !canEdit || !canAssignWard || editPending) return;
+    if (!selected || !canAssignWard || editPending) return;
     setPendingAddWardCodes((current) => [...new Set([...current, assignWardCode])]);
     setAssignWardCode('');
   };
 
   const toggleRemovalSelection = (wardCode: string, checked: boolean) => {
-    if (!canEdit || editPending) return;
+    if (editPending) return;
     setRemoveWardCodes((current) => checked
       ? [...new Set([...current, wardCode])]
       : current.filter((code) => code !== wardCode));
@@ -358,7 +359,7 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
   };
 
   const handleConfirmRemoval = () => {
-    if (!canEdit || pendingRemovalConfirmation.length === 0) return;
+    if (editPending || pendingRemovalConfirmation.length === 0) return;
     setConfirmedRemoveWardCodes((current) => [...new Set([...current, ...pendingRemovalConfirmation])]);
     setRemoveConfirmOpen(false);
   };
@@ -475,8 +476,7 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
         title={`${canEdit ? 'Chỉnh sửa cụm' : 'Chi tiết cụm'}: ${selected?.name ?? ''}`}
         onSubmit={handleEdit}
         submitLabel="Lưu thay đổi"
-        submitAction="edit"
-        hideSubmit={!canEdit}
+        submitVariant="default"
         submitDisabled={editPending || !hasChanges}
       >
         <div className="space-y-1.5">
@@ -512,7 +512,7 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
                     <Checkbox
                       id={`remove-cw-${ward.wardCode}`}
                       checked={removalSelected}
-                      disabled={!canEdit || editPending}
+                      disabled={editPending}
                       aria-label={`Chọn ${wardName} để gỡ khỏi cụm`}
                       onCheckedChange={(checked) => toggleRemovalSelection(ward.wardCode, checked === true)}
                     />
@@ -529,18 +529,16 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
             <p className="text-xs text-muted-foreground">Chọn nhiều phường/xã rồi xác nhận; yêu cầu chỉ gửi khi bấm Lưu.</p>
-            {canEdit && (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={pendingRemovalConfirmation.length === 0 || editPending}
-                onClick={() => setRemoveConfirmOpen(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Gỡ khỏi cụm{pendingRemovalConfirmation.length > 0 ? ` (${pendingRemovalConfirmation.length})` : ''}
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={pendingRemovalConfirmation.length === 0 || editPending}
+              onClick={() => setRemoveConfirmOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Gỡ khỏi cụm{pendingRemovalConfirmation.length > 0 ? ` (${pendingRemovalConfirmation.length})` : ''}
+            </Button>
           </div>
 
           {pendingAddWardCodes.length > 0 && (
@@ -553,17 +551,15 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
                   return (
                     <li key={code} className="flex items-center justify-between gap-2 text-sm">
                       <span className="truncate">{wardName}</span>
-                      {canEdit && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={editPending}
-                          onClick={() => setPendingAddWardCodes((current) => current.filter((item) => item !== code))}
-                        >
-                          Bỏ thêm
-                        </Button>
-                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={editPending}
+                        onClick={() => setPendingAddWardCodes((current) => current.filter((item) => item !== code))}
+                      >
+                        Bỏ thêm
+                      </Button>
                     </li>
                   );
                 })}
@@ -577,7 +573,7 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
               <Select
                 value={assignWardCode}
                 onValueChange={(v) => setAssignWardCode(v ?? '')}
-                disabled={!canEdit || editPending}
+                disabled={editPending}
                 itemToStringLabel={(code) => {
                   const ward = assignableWards.find((item) => item.code === code);
                   return ward?.fullName ?? ward?.name ?? 'Phường/xã chưa có tên';
@@ -595,8 +591,8 @@ function AdminClusterManagementPage({ embedded = false }: { embedded?: boolean }
               type="button"
               variant="success"
               size="sm"
-              disabled={!canEdit || !canAssignWard || editPending}
-              disabledReason={!canEdit ? 'Bạn không có quyền chỉnh sửa cụm.' : editPending ? 'Đang lưu thay đổi cụm.' : 'Chọn một phường/xã để thêm vào cụm.'}
+              disabled={!canAssignWard || editPending}
+              disabledReason={editPending ? 'Đang lưu thay đổi cụm.' : 'Chọn một phường/xã để thêm vào cụm.'}
               onClick={handleStageWard}
             >
               <Plus className="h-4 w-4" /> Thêm

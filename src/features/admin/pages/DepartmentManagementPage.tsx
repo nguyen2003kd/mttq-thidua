@@ -71,7 +71,8 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
   const can = useCan();
   const canCreate = can('create');
   const canEdit = can('edit');
-  const canAssign = can('assign');
+  // Quyền quản lý thành viên chỉ áp dụng tại màn Ban của ADMIN.
+  const canAssign = isAdminMockup || can('assign');
   const canDelete = can('delete');
   const { filters: { departmentSearch: search }, setters: { departmentSearch: setSearch } } = useQueryFilters({ departmentSearch: '' });
   const debouncedSearch = useDebounce(search.trim(), 300);
@@ -107,7 +108,7 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
         (u) => u.departmentId == null && u.roles?.some((r) => ['SCORER', 'REVIEWER'].includes(r.trim().toUpperCase())),
       );
     },
-    enabled: editOpen && (!isAdminMockup || canAssign),
+    enabled: editOpen,
   });
 
   const invalidateDepartments = (includeAssignedGroups = false) => invalidateQueryResources(queryClient, [
@@ -121,10 +122,10 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
     setMemberToRemove(null);
     setDiscardEditOpen(false);
   };
-  const invalidateDepartmentMembership = (includeAssignedGroups = false) => invalidateQueryResources(queryClient, [
+  const invalidateDepartmentMembership = (departmentId: string, includeAssignedGroups = false) => invalidateQueryResources(queryClient, [
     getGetApiV1DepartmentsQueryKey(),
     getGetApiV1UsersQueryKey(),
-    ...(isAdminMockup && selected?.id ? [getGetApiV1DepartmentsIdMembersQueryKey(selected.id)] : []),
+    ...(isAdminMockup ? [getGetApiV1DepartmentsIdMembersQueryKey(departmentId)] : []),
     getGetApiV1AuditLogsQueryKey(),
     ...(includeAssignedGroups ? [getGetApiV1CriteriaGroupsQueryKey(), getGetApiV1SubmissionsQueryKey()] : []),
   ]);
@@ -151,10 +152,10 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => departmentsApi.remove(id),
-    onSuccess: async () => {
+    onSuccess: async (_result, departmentId) => {
       toast.success('Đã xóa ban');
       setDeleteOpen(false);
-      await invalidateDepartmentMembership(true);
+      await invalidateDepartmentMembership(departmentId, true);
     },
     onError: (e) => toast.error(getDepartmentApiError(e)),
   });
@@ -165,7 +166,7 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
     onSuccess: async (_updated, variables) => {
       toast.success(isAdminMockup && variables.undo ? 'Đã hoàn tác gỡ thành viên' : 'Đã thêm thành viên vào ban');
       if (!variables.undo) setAssignUserId('');
-      await invalidateDepartmentMembership();
+      await invalidateDepartmentMembership(variables.departmentId);
     },
     onError: (e) => toast.error(getDepartmentApiError(e)),
   });
@@ -186,7 +187,7 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
       } else {
         toast.success('Đã gỡ thành viên khỏi ban');
       }
-      await invalidateDepartmentMembership();
+      await invalidateDepartmentMembership(variables.departmentId);
     },
     onError: (e) => toast.error(getDepartmentApiError(e)),
   });
@@ -423,8 +424,7 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
                       variant="destructive"
                       size="sm"
                       aria-label={`Gỡ ${member.fullName ?? member.email} khỏi ban`}
-                      action="assign"
-                      disabled={membershipPending}
+                      disabled={!canAssign || membershipPending}
                       onClick={() => selected && setMemberToRemove({
                         departmentId: selected.id,
                         userId: member.id,
@@ -477,7 +477,6 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
               disabled={isAdminMockup
                 ? (!canAssignUser || membershipPending)
                 : (!assignUserId || assignMutation.isPending)}
-              action={isAdminMockup ? 'assign' : undefined}
               disabledReason={isAdminMockup
                 ? (membershipPending ? 'Đang cập nhật thành viên.' : 'Chọn một tài khoản để thêm vào ban.')
                 : undefined}
@@ -498,7 +497,6 @@ export default function DepartmentManagementPage({ embedded = false }: { embedde
             description={`Gỡ ${memberToRemove?.label ?? ''} khỏi ban ${selected?.name ?? ''}? Thành viên sẽ được gỡ ngay sau khi xác nhận; bạn có thể bấm Hoàn tác trong thông báo trong 10 giây.`}
             confirmLabel="Gỡ thành viên"
             variant="destructive"
-            action="assign"
             onConfirm={() => {
               if (!memberToRemove || selected?.id !== memberToRemove.departmentId || membershipPending || !canAssign) return;
               removeMemberMutation.mutate(memberToRemove);

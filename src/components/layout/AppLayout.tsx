@@ -1,5 +1,5 @@
 import { Suspense, useMemo, useState, type ReactNode, type ComponentType } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Trophy,
   Table,
@@ -57,6 +57,23 @@ import {
 } from '@/components/ui/sheet';
 
 const ADMIN_SIDEBAR_BRAND = 'MTTQVN TP Đồng Nai';
+
+function AdminHomeLink({ onNavigate, compact }: { onNavigate?: () => void; compact?: boolean }) {
+  return (
+    <Link
+      to={ROUTES.ADMIN_CRITERIA_LIST}
+      onClick={onNavigate}
+      aria-label={`${ADMIN_SIDEBAR_BRAND} – Về Quản lý tiêu chí`}
+      className="group flex min-h-20 w-full shrink-0 items-center justify-center gap-2 px-3 py-4 text-left focus-visible:outline-2 focus-visible:-outline-offset-4 xl:flex-col xl:gap-3 xl:py-6 xl:text-center xl:[@media(max-height:600px)]:flex-row xl:[@media(max-height:600px)]:py-3"
+    >
+      <img src={mttqvnLogo} alt="" width={1101} height={706} className="h-auto w-11 shrink-0 motion-safe:transition-transform motion-safe:group-hover:scale-105 xl:w-20 xl:[@media(max-height:600px)]:w-11" />
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold leading-5 tracking-tight xl:text-base xl:[@media(max-height:600px)]:text-sm">{ADMIN_SIDEBAR_BRAND}</span>
+        <span className={compact ? 'mt-1 block text-xs leading-4 text-white/80' : 'mt-1 block text-xs leading-4 text-white/90'}>Phân hệ Quản lý Thi đua</span>
+      </span>
+    </Link>
+  );
+}
 
 interface NavItemDef {
   to: string;
@@ -318,23 +335,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
       {/* Sidebar trái — chỉ cho role ADMIN */}
       {isAdmin && (
         <aside className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground xl:flex">
-          <div
-            className={
-              isAdminRoute
-                ? 'flex h-16 shrink-0 items-center justify-center gap-2 px-4'
-                : 'flex items-center justify-center gap-2 border-b border-white/20 px-5 py-4'
-            }
-          >
-            <img src={mttqvnLogo} alt="" width={1101} height={706} className="h-auto w-10 shrink-0" />
-            <div className="min-w-0 text-center">
-              <p className="text-sm font-semibold">{ADMIN_SIDEBAR_BRAND}</p>
-              <p className={isAdminRoute ? 'text-[11px] text-white/80' : 'text-[11px] text-white/90'}>
-                Phân hệ Quản lý Thi đua
-              </p>
-            </div>
+          <div className={isAdminRoute ? 'shrink-0' : 'shrink-0 border-b border-white/20'}>
+            <AdminHomeLink compact={isAdminRoute} />
           </div>
           <nav
-            className={isAdminRoute ? 'flex-1 space-y-1 overflow-y-auto px-4 py-4' : 'flex-1 space-y-1 overflow-y-auto p-3'}
+            className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-5"
             aria-label="Điều hướng quản trị"
           >
             {navItems.map((item) => {
@@ -342,28 +347,32 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 location.pathname === item.to ||
                 location.pathname.startsWith(`${item.to}/`) ||
                 (item.to === ROUTES.DUYET_HOME && isApprovalTabPath(location.pathname));
-              const activeClass = isAdminRoute
-                ? 'bg-white font-semibold text-primary'
-                : 'bg-white text-primary';
               return (
                 <button
                   key={item.to}
                   type="button"
                   onClick={() => navigate(item.to)}
-                  className={`flex h-10 w-full items-center gap-3 rounded-[6px] px-3 text-left text-sm font-medium transition-colors ${
-                    isActive ? activeClass : 'text-white hover:bg-white/10'
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`group flex h-11 w-full items-center gap-2 rounded-md pl-3 pr-2 text-left text-sm transition-colors focus-visible:outline-2 ${
+                    isActive ? 'bg-white font-semibold text-primary' : 'font-medium text-white hover:bg-white/10'
                   }`}
                 >
-                  <item.icon className={`size-4 shrink-0 ${isActive ? 'text-primary' : 'text-white/90'}`} />
-                  <span className="truncate">{item.label}</span>
+                  <item.icon className={`size-5 shrink-0 stroke-[1.75] ${isActive ? 'text-primary' : 'text-white/90'}`} />
+                  <span className="truncate motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5">{item.label}</span>
+                  {isActive && <ChevronRight className="ml-auto size-4 shrink-0" aria-hidden="true" />}
                 </button>
               );
             })}
           </nav>
           {user && !isAdminRoute && (
-            <div className="border-t border-white/20 px-5 py-4">
-              <p className="truncate text-sm font-semibold text-white">{user.name}</p>
-              <p className="mt-0.5 text-xs text-white/90">{ROLE_LABELS[user.role]}</p>
+            <div className="flex shrink-0 items-center gap-3 border-t border-white/20 px-5 py-4">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full border border-white/20">
+                <UserRound className="size-5 stroke-[1.75]" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-white">{user.name}</p>
+                <p className="mt-1 text-xs leading-4 text-white/90">{ROLE_LABELS[user.role]}</p>
+              </div>
             </div>
           )}
         </aside>
@@ -426,14 +435,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
               >
                 <Menu className="size-5" />
               </SheetTrigger>
-              <SheetContent side="left" className="w-[min(84vw,320px)] gap-0 p-0">
-                <SheetHeader className="border-b border-white/20 bg-primary px-5 py-5 text-left text-white">
+              <SheetContent
+                side="left"
+                className={isAdmin
+                  ? 'data-[side=left]:w-[min(84vw,320px)] gap-0 p-0'
+                  : 'w-[min(84vw,320px)] gap-0 p-0'}
+              >
+                <SheetHeader className={isAdmin ? 'gap-0 border-b border-white/20 bg-primary p-0 text-left text-white [&_a]:pr-12' : 'border-b border-white/20 bg-primary px-5 py-5 text-left text-white'}>
                   {isAdmin ? (
-                    <div className="flex flex-col items-center gap-1 text-center">
-                      <img src={mttqvnLogo} alt="" width={1101} height={706} className="h-auto w-10" />
-                      <SheetTitle className="text-sm font-semibold text-white">{ADMIN_SIDEBAR_BRAND}</SheetTitle>
-                      <SheetDescription className="text-xs text-white/90">Phân hệ Quản lý Thi đua</SheetDescription>
-                    </div>
+                    <>
+                      <SheetTitle className="sr-only">{ADMIN_SIDEBAR_BRAND}</SheetTitle>
+                      <SheetDescription className="sr-only">Phân hệ Quản lý Thi đua</SheetDescription>
+                      <AdminHomeLink onNavigate={() => setMobileNavOpen(false)} />
+                    </>
                   ) : (
                     <>
                       <div className="flex items-center gap-2.5">
