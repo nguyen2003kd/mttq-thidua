@@ -54,6 +54,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   DropdownMenu,
+  DropdownMenuItem,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -201,6 +202,9 @@ interface LocalityRow {
 }
 
 interface SpecialistReviewEmbeddedDetail {
+  groupNumber: number;
+  closeDialog: () => void;
+  leaveGuard: { current: ((leave: () => void) => void) | null };
   localityId: string;
   criteriaGroupId: string;
 }
@@ -287,6 +291,12 @@ const ADMIN_M2_LOCALITY_COLUMNS = [
 
 type AdminM2ColumnId = (typeof ADMIN_M2_LOCALITY_COLUMNS)[number]['id'];
 const ADMIN_M2_OPTIONAL_COLUMNS = ADMIN_M2_LOCALITY_COLUMNS.filter(({ id }) => id !== 'locality' && id !== 'actions');
+
+const ADMIN_M2_SORT_OPTIONS = [
+  { value: 'name-asc', label: 'Tên địa phương A → Z' },
+  { value: 'name-desc', label: 'Tên địa phương Z → A' },
+  ...LOCALITY_SORT_OPTIONS,
+];
 
 const ADMIN_M2_FILTERS: Array<{ value: SubmissionStageFilter; label: string }> = [
   { value: '', label: 'Tất cả' },
@@ -1747,6 +1757,10 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const [localitySort, setLocalitySort] = useState<AdminM2SortValue>('');
   const [adminM2StatusFilter, setAdminM2StatusFilter] = useState<LocalityOverallStatus | ''>('');
   const [hiddenAdminM2Columns, setHiddenAdminM2Columns] = useState<Partial<Record<AdminM2ColumnId, boolean>>>({});
+  const [criterionSearch, setCriterionSearch] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+  const pendingLeave = useRef<(() => void) | null>(null);
   const [criterionSort, setCriterionSort] = useState<TableSortState>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [selectedCriterionId, setSelectedCriterionId] = useState<string | null>(null);
@@ -2028,6 +2042,15 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const [scoreOverrides, setScoreOverrides] = useState<Map<string, Partial<SpecialistCriteriaItem>>>(new Map());
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const hasUnsavedScores = scoreOverrides.size > 0;
+  const leaveGuard = embeddedDetail?.leaveGuard;
+  useEffect(() => {
+    if (!leaveGuard || !hasUnsavedScores) return;
+    leaveGuard.current = (leave) => {
+      pendingLeave.current = leave;
+      setLeaveConfirmOpen(true);
+    };
+    return () => { leaveGuard.current = null; };
+  }, [hasUnsavedScores, leaveGuard]);
   useEffect(() => {
     if (!hasUnsavedScores) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -2313,6 +2336,9 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         .filter((part, index) => descriptionParts.findIndex((item) => item.toLowerCase() === part.toLowerCase()) === index)
         .join(' · ');
       const visibleAdminColumns = ADMIN_M2_LOCALITY_COLUMNS.filter((column) => column.id === 'locality' || column.id === 'actions' || !hiddenAdminM2Columns[column.id]);
+      const visibleCardFields = visibleAdminColumns.flatMap(({ id, label }) =>
+        id === 'completion' || id === 'new-submissions' || id === 'updates' ? [{ id, label }] : [],
+      );
       const onAdminM2PeriodChange = (value: string) => {
         setGroupPeriodFilter(value);
         usePeriodStore.getState().setSelectedPeriod(value || null);
@@ -2468,8 +2494,8 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                 <FilterSelect
                   label="Sắp xếp"
                   value={localitySort}
-                  onChange={(value) => setLocalitySort(value as LocalitySortValue)}
-                  options={[...LOCALITY_SORT_OPTIONS]}
+                  onChange={(value) => setLocalitySort(value as AdminM2SortValue)}
+                  options={ADMIN_M2_SORT_OPTIONS}
                   allLabel="Mặc định"
                 />
               </FilterDropdown>
@@ -2599,26 +2625,43 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                     ) : null}
                     {isCollapsed ? null : (
                       <div className={cn('space-y-3', section.name && 'ml-1 border-l-2 border-primary/15 pl-3')}>
-                        {section.rows.map((row) => (
-                          <article key={row.localityId} className="rounded-lg border border-border bg-card p-4">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex min-w-0 items-start gap-3">
-                                <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-5" /></span>
-                                <div className="min-w-0">
-                                  <h3 className="font-semibold leading-5 text-foreground">{row.localityName}</h3>
-                                  <p className="mt-1 text-xs text-muted-foreground">Mã {row.localityId}</p>
+                        {section.rows.map((row) => {
+                          const cardValues = {
+                            completion: `${row.completionRate} nhóm`,
+                            'new-submissions': row.newSubmissionCount ?? 0,
+                            updates: row.hasNewUpdate ? 'Có cập nhật' : '—',
+                          };
+                          return (
+                            <article key={row.localityId} className="rounded-lg border border-border bg-card p-4">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="flex min-w-0 items-start gap-3">
+                                  <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-5" /></span>
+                                  <div className="min-w-0">
+                                    <h3 className="font-semibold leading-5 text-foreground">{row.localityName}</h3>
+                                    <p className="mt-1 text-xs text-muted-foreground">Mã {row.localityId}</p>
+                                  </div>
                                 </div>
+                                {!hiddenAdminM2Columns.status && <OverallStatusBadge status={row.overallStatus} />}
                               </div>
-                              <OverallStatusBadge status={row.overallStatus} />
-                            </div>
-                            <dl className="mt-4 grid grid-cols-3 overflow-hidden rounded-md border border-border bg-border">
-                              <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Đã hoàn thành</dt><dd className="mt-1 font-semibold tabular-nums">{row.completionRate} nhóm</dd></div>
-                              <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Tiêu chí mới nộp</dt><dd className="mt-1 font-medium tabular-nums">{row.newSubmissionCount ?? 0}</dd></div>
-                              <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Cập nhật mới</dt><dd className="mt-1 font-medium">{row.hasNewUpdate ? 'Có cập nhật' : '—'}</dd></div>
-                            </dl>
-                            <Button type="button" variant="outline" size="sm" className="mt-4 h-8 gap-1 rounded-md px-2.5 text-xs font-medium" onClick={() => openAdminM2Locality(row.localityId)}>Mở hồ sơ<ChevronRight className="size-3.5" /></Button>
-                          </article>
-                        ))}
+                              {visibleCardFields.length > 0 && (
+                                <dl
+                                  className="mt-4 grid overflow-hidden rounded-md border border-border bg-border"
+                                  style={{ gridTemplateColumns: `repeat(${visibleCardFields.length}, minmax(0, 1fr))` }}
+                                >
+                                  {visibleCardFields.map(({ id, label }) => (
+                                    <div key={id} className="bg-card p-3">
+                                      <dt className="text-xs text-muted-foreground">{id === 'completion' ? 'Đã hoàn thành' : label}</dt>
+                                      <dd className={cn('mt-1', id === 'completion' ? 'font-semibold' : 'font-medium', id !== 'updates' && 'tabular-nums')}>
+                                        {cardValues[id]}
+                                      </dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              )}
+                              <Button type="button" variant="outline" size="sm" className="mt-4 h-8 gap-1 rounded-md px-2.5 text-xs font-medium" onClick={() => openAdminM2Locality(row.localityId)}>Mở hồ sơ<ChevronRight className="size-3.5" /></Button>
+                            </article>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -3393,14 +3436,39 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     }
   };
 
+  const point = (value: number | null | undefined) => value?.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—';
+  const criterionCode = (item: SpecialistCriteriaItem) => embeddedDetail
+    ? [embeddedDetail.groupNumber, displayGroup.items.indexOf(item) + 1].join('.')
+    : item.code;
+  const keyword = criterionSearch.trim().toLocaleLowerCase('vi-VN');
+  const visibleCriteria = isEmbedded
+    ? sortedDetailItems.filter(item => (criterionCode(item) + ' ' + item.title).toLocaleLowerCase('vi-VN').includes(keyword))
+    : [];
+  if (isEmbedded && !criterionSort) visibleCriteria.sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }));
+  const submissionHistory = selectedSubmission && (
+        <RevisionHistorySection
+          submissionId={selectedSubmission.id}
+          results={(selectedSubmissionDetailQuery.data?.results ?? []).map((result) => ({
+            id: result.id,
+            criteriaId: result.criteriaId,
+            criteriaContent: result.criteriaContent,
+            point: result.point,
+            bonusPoint: result.bonusPoint,
+            explanation: result.explanation,
+          }))}
+        />
+      );
   const groupBackPath = district ? withGroupPeriodFilter(`${basePath}/${district.localityId}`) : withGroupPeriodFilter(basePath);
   const requestLeaveDetail = () => {
-    if (hasUnsavedScores) setLeaveConfirmOpen(true);
+    if (embeddedDetail) {
+      if (leaveGuard?.current) leaveGuard.current(embeddedDetail.closeDialog);
+      else embeddedDetail.closeDialog();
+    } else if (hasUnsavedScores) setLeaveConfirmOpen(true);
     else navigate(groupBackPath);
   };
 
   return (
-    <div className="space-y-5 pb-6">
+    <div className={isEmbedded ? 'flex min-h-0 flex-1 flex-col' : 'space-y-5 pb-6'}>
       {!isEmbedded && (
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -3418,12 +3486,13 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         </>
       )}
 
+      <div className={isEmbedded ? 'min-h-0 flex-1 overflow-y-auto px-4 pt-3 sm:px-5' : 'contents'}>
       <section className="overflow-hidden rounded-lg border border-border bg-card" aria-label="Tóm tắt hồ sơ chấm điểm">
-        <div className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
-          <div className="bg-card px-4 py-3.5 sm:col-span-2 xl:col-span-1">
+        <div className={isEmbedded ? 'grid grid-cols-2 gap-px bg-border sm:grid-cols-4 [&>div]:px-3 [&>div]:py-2' : 'grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]'}>
+          {!isEmbedded && <div className="bg-card px-4 py-3.5 sm:col-span-2 xl:col-span-1">
             <p className="text-xs font-medium text-muted-foreground">Địa phương</p>
             <p className="mt-1 truncate text-sm font-semibold text-foreground">{district.localityName}</p>
-          </div>
+          </div>}
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Trạng thái</p>
             <div className="mt-1"><GroupStatusBadge status={displayGroup.status} role={scoringRole} stage={selectedSubmissionStage} /></div>
@@ -3434,13 +3503,13 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           </div>
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Điểm chuyên viên</p>
-            <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{formatPoint(specialistScore)}<span className="text-sm font-normal text-success"> / {formatPoint(maximumScore)}</span></p>
+            <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{isEmbedded ? point(specialistScore) : formatPoint(specialistScore)}<span className="text-sm font-normal text-muted-foreground"> / {isEmbedded ? point(maximumScore) : formatPoint(maximumScore)}</span></p>
           </div>
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Điểm thưởng</p>
             <p className="mt-1 text-base font-semibold tabular-nums text-foreground">
-              {periodBonusUsed == null ? '—' : formatPoint(periodBonusUsed)}
-              <span className="text-sm font-normal text-success"> / {periodBonusLimit == null ? '—' : formatPoint(periodBonusLimit)}</span>
+              {isEmbedded ? point(periodBonusUsed) : periodBonusUsed == null ? '—' : formatPoint(periodBonusUsed)}
+              <span className="text-sm font-normal text-muted-foreground"> / {isEmbedded ? point(periodBonusLimit) : periodBonusLimit == null ? '—' : formatPoint(periodBonusLimit)}</span>
             </p>
           </div>
         </div>
@@ -3465,6 +3534,111 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         </div>
       )}
 
+      {isEmbedded ? (
+        <>
+          <div className="z-20 flex flex-wrap items-center gap-2 border-b bg-card py-3 lg:sticky lg:top-0">
+            <label className="relative min-w-40 flex-1 lg:max-w-72">
+              <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+              <Input type="search" aria-label="Tìm tiêu chí" placeholder="Tìm tiêu chí..." className="h-10 pl-9"
+                value={criterionSearch} onChange={event => setCriterionSearch(event.target.value)} />
+            </label>
+            <FilterSelect label="Sắp xếp" allLabel="Theo mã" options={SPECIALIST_DETAIL_SORT_OPTIONS}
+              value={SPECIALIST_DETAIL_SORT_OPTIONS.find(option => option.sort.column === criterionSort?.column)?.value ?? ''}
+              onChange={value => setCriterionSort(SPECIALIST_DETAIL_SORT_OPTIONS.find(option => option.value === value)?.sort ?? null)} />
+            <div className="lg:ml-auto"><Button variant="outline" onClick={() => setDocumentsOpen(true)}><FileText className="size-4" />Hồ sơ đính kèm</Button></div>
+            <Button variant="outline" onClick={copyProposedScores} disabledReason={specialistActionsLocked ? specialistLockReason : undefined} disabled={!scoredItems.length || specialistActionsLocked}><Sparkles className="size-4" />Cho điểm theo đề xuất</Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline">••• Thao tác khác</Button>} />
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={!selectedSubmission} onClick={() => setHistoryOpen(true)}>Lịch sử các lần nộp</DropdownMenuItem>
+                <DropdownMenuItem disabled={!selectedCriterion} onClick={() => setCriterionDetailOpen(true)}>Xem chi tiết</DropdownMenuItem>
+                {specialistPermissions.canEdit && <DropdownMenuItem disabled={!selectedCriterion || selectedCriterion.isAddedBySpecialist || selectedCriterionRevisionLocked || specialistActionsLocked} onClick={() => setScoreEditOpen(true)}>Sửa điểm</DropdownMenuItem>}
+                <DropdownMenuItem disabled={supplementaryAddLocked} onClick={openSupplementaryDialog}>Thêm tiêu chí bổ sung</DropdownMenuItem>
+                {scoringRole === 'SPECIALIST' && <DropdownMenuItem disabled={!selectedGroupDetailQuery.data?.deadline} onClick={() => setExtensionOpen(true)}>Gia hạn nộp</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <Dialog open={documentsOpen} onOpenChange={setDocumentsOpen}>
+            <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-2xl">
+              <DialogHeader><DialogTitle>Hồ sơ đính kèm</DialogTitle><DialogDescription>{selectedGroup.groupName}</DialogDescription></DialogHeader>
+              {(specialistForwarding || specialistForwardingFiles.length > 0) && (
+                <ForwardingDocumentsDialog documents={[{ label: 'Hồ sơ Chuyên viên chuyển lên', explanationLabel: 'Diễn giải hồ sơ từ chuyên viên', explanation: specialistForwarding?.reason, files: specialistForwardingFiles }]} onPreview={(file) => setPreviewFile({ id: file.id, originalName: file.displayName || file.originalName || 'Tệp đính kèm' })} />
+              )}
+              {displayGroup.items.filter(item => item.evidenceFiles.length || item.supplementaryFiles.length).map(item => (
+                <section key={item.id} className="space-y-2">
+                  <h3 className="text-sm font-medium">{item.title}</h3>
+                  <EvidenceInlineList files={[...item.evidenceFiles, ...item.supplementaryFiles]} onPreview={openEvidencePreview} />
+                </section>
+              ))}
+              {!specialistForwarding && !specialistForwardingFiles.length && !displayGroup.items.some(item => item.evidenceFiles.length || item.supplementaryFiles.length) && <p>Chưa có hồ sơ đính kèm.</p>}
+            </DialogContent>
+          </Dialog>
+          <div className="space-y-2.5 py-3">
+            {!visibleCriteria.length && <p className="py-8 text-center text-sm text-muted-foreground">Không có tiêu chí phù hợp.</p>}
+            {visibleCriteria.map(item => {
+              const expanded = selectedCriterionId === item.id;
+              const result = resultByCriteriaId.get(item.id);
+              const scored = item.officialScore !== null && item.officialBonusScore !== null;
+              const notes = leaderRevisionNotesForResult(selectedRevisionNotes.scorerRequest, result?.id, result?.criteriaId);
+              const leaderNotes = leaderRevisionNotesForResult(selectedRevisionNotes.leaderRequest, result?.id, result?.criteriaId);
+              const canEditScore = specialistPermissions.canEdit && !specialistActionsLocked && !item.isAddedBySpecialist && isScoringCriterionEditable(item);
+              const showBonus = item.maxProposedBonusScore > 0 || item.proposedBonusScore > 0 || !!item.officialBonusScore;
+              return (
+                <article key={item.id} className="overflow-hidden rounded-[10px] border bg-card text-sm">
+                  <div className="grid grid-cols-2 items-center gap-3 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_140px_160px_136px]">
+                    <button type="button" aria-expanded={expanded} className="col-span-2 min-w-0 text-left lg:col-span-1"
+                      onClick={() => setSelectedCriterionId(expanded ? null : item.id)}>
+                      <span className="flex items-start gap-2 font-semibold">
+                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{criterionCode(item)}</span>
+                        <span className={expanded ? 'break-words' : 'truncate'} title={item.title}>{item.title}</span>
+                      </span>
+                      <span className="mt-1 block text-xs text-muted-foreground">{item.evidenceFiles.length} file minh chứng · {expanded ? 'Thu gọn' : 'Xem chi tiết'}</span>
+                    </button>
+                    <div>
+                      <p className="text-xs text-muted-foreground">ĐP đề xuất</p>
+                      <p className="font-semibold">{item.isAddedBySpecialist ? '—' : <>{point(item.proposedScore)} <span className="font-normal text-muted-foreground">/ {formatPoint(item.maxProposedScore)}</span></>}</p>
+                      {showBonus && <p className="text-xs">Thưởng {point(item.proposedBonusScore)} / {formatPoint(item.maxProposedBonusScore)}</p>}
+                    </div>
+                    <div>
+                      <p className="mb-1 text-xs text-muted-foreground">Chuyên viên chấm</p>
+                      <button disabled={!canEditScore} className="min-w-16 rounded-md border px-2 py-1 text-left enabled:hover:border-primary" aria-label={'Sửa điểm ' + item.title}
+                        onClick={() => { setSelectedCriterionId(item.id); setScoreEditOpen(true); }}>
+                        {point(item.officialScore)}
+                      </button>
+                      {showBonus && <p className="mt-1 text-xs">Thưởng {point(item.officialBonusScore)}</p>}
+                    </div>
+                    <div className="col-span-2 flex items-center gap-2 lg:col-span-1">
+                      <Badge variant="secondary" className={scored && !item.isDisabled ? 'bg-success/10 text-success' : ''}>
+                        {item.isDisabled ? 'Vô hiệu' : item.isAddedBySpecialist ? 'Tiêu chí bổ sung' : scored ? 'Đã chấm' : 'Chưa chấm'}
+                      </Badge>
+                      <button type="button" className="ml-auto p-1" aria-label={(expanded ? 'Thu gọn ' : 'Mở ') + item.title} aria-expanded={expanded} onClick={() => setSelectedCriterionId(expanded ? null : item.id)}>
+                        <ChevronDown className={cn('size-4', expanded && 'rotate-180')} />
+                      </button>
+                    </div>
+                  </div>
+                  {expanded && (
+                    <div className="grid gap-4 border-t bg-muted/20 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,30%)]">
+                      <div className="min-w-0 space-y-1 break-words text-sm leading-5 text-muted-foreground">
+                        <h4 className="text-xs font-medium">Nội dung diễn giải</h4>
+                        <div><ClampedText text={item.explanation} /></div>
+                        <button className="mr-3 text-xs font-medium text-primary" onClick={() => setExpandedCriterionHistoryId(expandedCriterionHistoryId === item.id ? null : item.id)}>Lịch sử chấm</button>
+                        {result && result.officialReason !== null && <button className="text-xs text-primary" onClick={() => setScoreRevisionResult(result)}>Xem điểm đã sửa</button>}
+                        {notes.length > 0 && <RevisionNotesView notes={notes} onPreview={openRevisionFilePreview} />}
+                        {leaderNotes.length > 0 && <RevisionNotesView notes={leaderNotes} onPreview={openRevisionFilePreview} />}
+                      </div>
+                      <div className="min-w-0">
+                        <EvidenceInlineList files={item.evidenceFiles} countLabel="minh chứng" onPreview={openEvidencePreview} />
+                        {item.supplementaryFiles.length > 0 && <EvidenceInlineList files={item.supplementaryFiles} countLabel="tệp bổ sung" onPreview={openEvidencePreview} />}
+                      </div>
+                      {expandedCriterionHistoryId === item.id && <div className="lg:col-span-2"><CriterionHistoryPanel resultId={result?.id} currentPoint={item.proposedScore} currentBonusPoint={item.proposedBonusScore} currentExplanation={item.explanation || null} /></div>}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      ) : (
       <div className="overflow-clip rounded-lg border border-border border-t-2 border-t-primary bg-card">
         <TableSectionHeader
           title="Chi tiết tiêu chí con"
@@ -3800,28 +3974,44 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           </div>
         </div>
       </div>
-
-      {selectedSubmission && (
-        <RevisionHistorySection
-          submissionId={selectedSubmission.id}
-          results={(selectedSubmissionDetailQuery.data?.results ?? []).map((result) => ({
-            id: result.id,
-            criteriaId: result.criteriaId,
-            criteriaContent: result.criteriaContent,
-            point: result.point,
-            bonusPoint: result.bonusPoint,
-            explanation: result.explanation,
-          }))}
-        />
       )}
 
+      {isEmbedded ? (
+        <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
+          <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-3xl">
+            <DialogHeader><DialogTitle>Lịch sử các lần nộp</DialogTitle><DialogDescription>{selectedGroup.groupName}</DialogDescription></DialogHeader>
+            {submissionHistory}
+          </DialogContent>
+        </Dialog>
+      ) : submissionHistory}
+      </div>
+      {isEmbedded && (
+        <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground" role="status">
+              {savingDraft ? 'Đang lưu… · ' : hasUnsavedScores ? 'Có thay đổi chưa lưu · ' : ''}Còn {scoredItems.length - scoredCount} tiêu chí chưa chấm
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={requestLeaveDetail}>Đóng</Button>
+            <Button variant="outline" className="border-warning/60 text-warning-foreground hover:bg-warning/10 hover:text-warning-foreground" disabled={specialistRevisionLocked || selectedSubmissionDetailQuery.isLoading} disabledReason={specialistRevisionLocked ? specialistLockReason : selectedSubmissionDetailQuery.isLoading ? 'Đang tải chi tiết hồ sơ.' : undefined} onClick={() => setRevisionOpen(true)}>
+              <AlertCircle className="size-4 text-warning" />Yêu cầu chỉnh sửa
+            </Button>
+            <Button variant="outline" onClick={() => void saveDraftScores()} disabled={savingDraft || specialistActionsLocked} disabledReason={specialistActionsLocked ? specialistLockReason : undefined}><Save className="size-4" />{savingDraft ? 'Đang lưu' : 'Lưu nháp'}</Button>
+            <Button onClick={openForwardDialog} disabled={approving || specialistApproveLocked || scoredItems.length === 0 || hasMissingApprovalScore} disabledReason={approvalDisabledReason}>
+              {scoringRole === 'SPECIALIST' ? <CheckCircle2 className="size-4" /> : <Send className="size-4" />}
+              {approving ? 'Đang duyệt…' : scoringRole === 'SPECIALIST' || specialistPermissions.forwardLabel === 'Duyệt' ? 'Duyệt nhóm tiêu chí' : specialistPermissions.forwardLabel}
+            </Button>
+          </div>
+        </div>
+      )}
       <ConfirmDialog
         open={leaveConfirmOpen}
         onOpenChange={setLeaveConfirmOpen}
         title="Đóng khi chưa lưu?"
         description="Điểm chấm đã thay đổi nhưng chưa được lưu nháp. Nếu đóng bây giờ, các thay đổi này sẽ mất."
         confirmLabel="Đóng không lưu"
-        onConfirm={() => { setLeaveConfirmOpen(false); navigate(groupBackPath); }}
+        onConfirm={() => { setLeaveConfirmOpen(false); if (isEmbedded) pendingLeave.current?.(); else navigate(groupBackPath); }}
       />
 
       <SupplementaryDialog
