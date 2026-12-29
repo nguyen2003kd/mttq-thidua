@@ -4,6 +4,7 @@ import { Button } from './Button';
 
 vi.mock('@/hooks/useAuth', () => ({
   useCan: () => () => true,
+  useCanCriteria: () => () => true,
 }));
 
 describe('Button', () => {

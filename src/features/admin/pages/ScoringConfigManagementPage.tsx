@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ColumnDef } from '@tanstack/react-table';
 import { PageHeader, DataTable, Button, FilterTextInput, FormDialog, ConfirmDialog } from '@/components/core';
@@ -8,11 +9,13 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
+import { useAuthStore } from '@/store/authStore';
 import {
   scoringConfigsApi,
   getScoringConfigApiError,
   type ScoringConfigApi,
   type ScoringConfigLevelPayload,
+  type ScoringConfigPayload,
 } from '../api/scoringConfigsApi';
 
 interface LevelFormState {
@@ -104,6 +107,9 @@ function validateLevels(levels: LevelFormState[], live = false): { errors: Level
 }
 
 export default function ScoringConfigManagementPage({ embedded = false }: { embedded?: boolean }) {
+  const currentRole = useAuthStore((s) => s.user?.role);
+  const pathname = useLocation().pathname;
+  const isAdminMockup = (pathname === '/thi-dua/admin' || pathname.startsWith('/thi-dua/admin/')) && currentRole === 'ADMIN';
   const queryClient = useQueryClient();
   const { filters: { configSearch: search }, setters: { configSearch: setSearch } } = useQueryFilters({ configSearch: '' });
   const debouncedSearch = useDebounce(search.trim(), 300);
@@ -112,7 +118,8 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selected, setSelected] = useState<ScoringConfigApi | null>(null);
   // Cấu hình đang được kỳ thi đua dùng: lưu thay đổi phải xác nhận vì sẽ xếp loại lại kết quả.
-  const [pendingSave, setPendingSave] = useState<{ id: string; payload: NonNullable<ReturnType<typeof buildPayload>> } | null>(null);
+  const [pendingSave, setPendingSave] = useState<{ id: string; payload: ScoringConfigPayload } | null>(null);
+  const [pendingUpdate, setPendingUpdate] = useState<{ id: string; payload: ScoringConfigPayload } | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [levelErrors, setLevelErrors] = useState<LevelErrors>({});
 
@@ -126,6 +133,7 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
     queryFn: () => scoringConfigsApi.list({ search: debouncedSearch || undefined, page: 1, pageSize: 100 }),
   });
   const configs = configsQuery.data?.items ?? [];
+  const usedByPeriodCount = configs.find((config) => config.id === selected?.id)?.usedByPeriodCount ?? selected?.usedByPeriodCount ?? 0;
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['scoring-configs'] });
 
@@ -172,7 +180,7 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
     });
   };
 
-  const buildPayload = () => {
+  const buildPayload = (): ScoringConfigPayload | null => {
     if (!form.name.trim()) {
       toast.error('Vui lòng nhập tên cấu hình điểm.');
       return null;
@@ -196,7 +204,7 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
   };
 
   const createMutation = useMutation({
-    mutationFn: (payload: NonNullable<ReturnType<typeof buildPayload>>) => scoringConfigsApi.create(payload),
+    mutationFn: (payload: ScoringConfigPayload) => scoringConfigsApi.create(payload),
     onSuccess: async () => {
       toast.success('Đã tạo cấu hình điểm');
       setCreateOpen(false);
@@ -206,7 +214,7 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: NonNullable<ReturnType<typeof buildPayload>> }) => scoringConfigsApi.update(id, payload),
+    mutationFn: ({ id, payload }: { id: string; payload: ScoringConfigPayload }) => scoringConfigsApi.update(id, payload),
     onSuccess: async () => {
       toast.success('Đã cập nhật cấu hình điểm');
       setEditOpen(false);
@@ -227,66 +235,125 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
     onError: (e) => toast.error(getScoringConfigApiError(e)),
   });
 
-  const columns = useMemo<ColumnDef<ScoringConfigApi>[]>(() => [
-    {
-      accessorKey: 'name',
-      header: 'Tên cấu hình',
-      meta: { className: 'font-medium', list: { width: 'minmax(180px, 1fr)' } },
-    },
-    {
-      accessorKey: 'description',
-      header: 'Mô tả',
-      cell: ({ row }) => row.original.description || '—',
-      meta: { list: { width: 'minmax(160px, 1.4fr)' } },
-    },
-    {
-      id: 'levels',
-      header: 'Mức xếp loại',
-      cell: ({ row }) => (
-        <span className="text-[13px] text-foreground/80">
-          {row.original.levels.map((level) => level.name).join(' · ')}
-        </span>
-      ),
-      meta: { list: { width: 'minmax(220px, 1.6fr)' } },
-    },
-    {
-      accessorKey: 'usedByPeriodCount',
-      header: 'Đang dùng',
-      cell: ({ row }) => (
-        <span className={row.original.usedByPeriodCount > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
-          {row.original.usedByPeriodCount} kỳ
-        </span>
-      ),
-      meta: { align: 'center', list: { width: '110px' } },
-    },
-  ], []);
+  const columns = useMemo<ColumnDef<ScoringConfigApi>[]>(() => {
+    const base: ColumnDef<ScoringConfigApi>[] = [
+      {
+        accessorKey: 'name',
+        header: 'Tên cấu hình',
+        meta: { className: 'font-medium', list: { width: 'minmax(180px, 1fr)' } },
+      },
+      {
+        accessorKey: 'description',
+        header: 'Mô tả',
+        cell: ({ row }) => row.original.description || '—',
+        meta: { list: { width: 'minmax(160px, 1.4fr)' } },
+      },
+      {
+        id: 'levels',
+        header: 'Mức xếp loại',
+        cell: ({ row }) => (
+          <span className="text-[13px] text-foreground/80">
+            {row.original.levels.map((level) => level.name).join(' · ')}
+          </span>
+        ),
+        meta: { list: { width: 'minmax(220px, 1.6fr)' } },
+      },
+      {
+        accessorKey: 'usedByPeriodCount',
+        header: 'Đang dùng',
+        cell: ({ row }) => (
+          <span className={row.original.usedByPeriodCount > 0 ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
+            {row.original.usedByPeriodCount} kỳ
+          </span>
+        ),
+        meta: { align: 'center', list: { width: '110px' } },
+      },
+    ];
+    if (!isAdminMockup) return base;
+    return [
+      ...base,
+      {
+        id: 'actions',
+        header: 'Hành động',
+        enableSorting: false,
+        enableHiding: false,
+        cell: ({ row }) => (
+          <div className="flex items-center justify-end gap-2" onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+            <Button variant="outline" size="sm" onClick={() => openEdit(row.original)}>
+              <Pencil className="size-3.5" />
+              Sửa
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="disabled:opacity-50"
+              disabled={row.original.usedByPeriodCount > 0}
+              disabledReason={row.original.usedByPeriodCount > 0 ? `Đang dùng bởi ${row.original.usedByPeriodCount} kỳ thi đua. Chỉ xóa được cấu hình chưa dùng.` : undefined}
+              onClick={() => { setSelected(row.original); setDeleteOpen(true); }}
+            >
+              <Trash2 className="size-3.5" />
+              Xóa
+            </Button>
+          </div>
+        ),
+        meta: { align: 'right', list: { width: '190px' } },
+      },
+    ];
+  }, [isAdminMockup]);
 
   const formDialog = (
     <FormDialog
       open={createOpen || editOpen}
-      onOpenChange={(open) => { if (!open) { setCreateOpen(false); setEditOpen(false); setSelected(null); } }}
+      onOpenChange={(open) => {
+        if (!open) {
+          setCreateOpen(false);
+          setEditOpen(false);
+          setSelected(null);
+          if (isAdminMockup) setPendingUpdate(null);
+          else setPendingSave(null);
+        }
+      }}
       title={editOpen ? 'Cập nhật cấu hình điểm' : 'Tạo cấu hình điểm'}
       description="Đặt tên cho cấu hình và khai báo các mức xếp loại theo khoảng điểm."
       onSubmit={(e) => {
         e.preventDefault();
+        if (isAdminMockup && (createMutation.isPending || updateMutation.isPending || pendingUpdate)) return;
         const payload = buildPayload();
         if (!payload) return;
-        if (editOpen && selected) {
-          if (selected.usedByPeriodCount > 0) setPendingSave({ id: selected.id, payload });
-          else updateMutation.mutate({ id: selected.id, payload });
-        } else createMutation.mutate(payload);
+        if (!isAdminMockup) {
+          if (editOpen && selected) {
+            if (selected.usedByPeriodCount > 0) setPendingSave({ id: selected.id, payload });
+            else updateMutation.mutate({ id: selected.id, payload });
+          } else createMutation.mutate(payload);
+          return;
+        }
+        if (!editOpen) {
+          createMutation.mutate(payload);
+          return;
+        }
+        if (!selected) return;
+        const update = { id: selected.id, payload };
+        if (usedByPeriodCount > 0) setPendingUpdate(update);
+        else updateMutation.mutate(update);
       }}
       submitLabel={createMutation.isPending || updateMutation.isPending ? 'Đang lưu…' : 'Lưu'}
-      submitDisabled={createMutation.isPending || updateMutation.isPending}
+      submitDisabled={createMutation.isPending || updateMutation.isPending || (isAdminMockup && pendingUpdate !== null)}
       cancelLabel="Đóng"
       size="max-w-3xl sm:max-w-3xl"
     >
-      {editOpen && selected && selected.usedByPeriodCount > 0 && (
-        <p role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-foreground">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
-          <span>Cấu hình đang dùng cho {selected.usedByPeriodCount} kỳ thi đua. Thay đổi mức xếp loại sẽ xếp loại lại kết quả của các kỳ này.</span>
-        </p>
-      )}
+      {editOpen && (isAdminMockup
+        ? usedByPeriodCount > 0 && (
+            <p role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-foreground">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              <span>Cấu hình đang dùng cho {usedByPeriodCount} kỳ thi đua. Thay đổi mức xếp loại có thể làm thay đổi kết quả các kỳ này. Cần xác nhận trước khi lưu.</span>
+            </p>
+          )
+        : selected && selected.usedByPeriodCount > 0 && (
+            <p role="alert" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-foreground">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+              <span>Cấu hình đang dùng cho {selected.usedByPeriodCount} kỳ thi đua. Thay đổi mức xếp loại sẽ xếp loại lại kết quả của các kỳ này.</span>
+            </p>
+          ))}
       <div className="space-y-1.5">
         <Label htmlFor="sc-name">Tên cấu hình <span className="text-destructive">*</span></Label>
         <Input id="sc-name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="VD: Thang điểm chuẩn 2026" maxLength={200} />
@@ -303,9 +370,13 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
         <div className="space-y-2">
           {form.levels.map((level, index) => (
             <div key={index} className="rounded-lg border border-border bg-muted/20 p-3">
-              <div className="grid gap-2 sm:grid-cols-[1fr_100px_100px_minmax(150px,1fr)_auto] sm:items-center">
+              <div className={isAdminMockup
+                ? 'grid gap-2 sm:grid-cols-[1fr_100px_100px_minmax(150px,1fr)_auto] sm:items-end'
+                : 'grid gap-2 sm:grid-cols-[1fr_100px_100px_minmax(150px,1fr)_auto] sm:items-center'}>
                 <div className="space-y-1">
+                  {isAdminMockup && <Label htmlFor={`level-name-${index}`} className="text-xs text-muted-foreground">Mức xếp loại</Label>}
                   <Input
+                    id={isAdminMockup ? `level-name-${index}` : undefined}
                     aria-label="Tên mức xếp loại"
                     value={level.name}
                     onChange={(e) => updateLevel(index, { name: e.target.value })}
@@ -314,20 +385,48 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
                   />
                   {levelErrors[index] && <p role="alert" className="text-xs font-medium text-destructive">{levelErrors[index]}</p>}
                 </div>
-                <Input
-                  aria-label="Từ điểm"
-                  type="number" min={0} step="0.5"
-                  value={level.minPoint}
-                  onChange={(e) => updateLevel(index, { minPoint: e.target.value })}
-                  placeholder="Từ"
-                />
-                <Input
-                  aria-label="Đến điểm"
-                  type="number" min={0} step="0.5"
-                  value={level.maxPoint}
-                  onChange={(e) => updateLevel(index, { maxPoint: e.target.value })}
-                  placeholder="Đến"
-                />
+                {isAdminMockup ? (
+                  <div className="space-y-1">
+                    <Label htmlFor={`level-min-${index}`} className="text-xs text-muted-foreground">Từ</Label>
+                    <Input
+                      id={`level-min-${index}`}
+                      aria-label="Từ điểm"
+                      type="number" min={0} step="0.5"
+                      value={level.minPoint}
+                      onChange={(e) => updateLevel(index, { minPoint: e.target.value })}
+                      placeholder="Từ"
+                    />
+                  </div>
+                ) : (
+                  <Input
+                    aria-label="Từ điểm"
+                    type="number" min={0} step="0.5"
+                    value={level.minPoint}
+                    onChange={(e) => updateLevel(index, { minPoint: e.target.value })}
+                    placeholder="Từ"
+                  />
+                )}
+                {isAdminMockup ? (
+                  <div className="space-y-1">
+                    <Label htmlFor={`level-max-${index}`} className="text-xs text-muted-foreground">Đến</Label>
+                    <Input
+                      id={`level-max-${index}`}
+                      aria-label="Đến điểm"
+                      type="number" min={0} step="0.5"
+                      value={level.maxPoint}
+                      onChange={(e) => updateLevel(index, { maxPoint: e.target.value })}
+                      placeholder="Đến"
+                    />
+                  </div>
+                ) : (
+                  <Input
+                    aria-label="Đến điểm"
+                    type="number" min={0} step="0.5"
+                    value={level.maxPoint}
+                    onChange={(e) => updateLevel(index, { maxPoint: e.target.value })}
+                    placeholder="Đến"
+                  />
+                )}
                 <span className="text-[13px] font-medium tabular-nums text-foreground/80">
                   {levelRangeText(form.levels, index)}
                 </span>
@@ -389,7 +488,9 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
         emptyState={search.trim()
           ? { title: 'Không tìm thấy cấu hình điểm', description: 'Thử từ khóa khác.' }
           : { title: 'Chưa có cấu hình điểm', description: 'Tạo cấu hình đầu tiên để áp dụng cho kỳ thi đua.' }}
-        toolbar={
+        toolbar={isAdminMockup ? (
+          <Button variant="default" size="sm" onClick={openCreate}><Plus className="size-4" />Tạo cấu hình</Button>
+        ) : (
           <div className="flex flex-wrap items-center gap-2">
             {selected && !editOpen && !deleteOpen && !createOpen && (
               <>
@@ -407,23 +508,40 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
             )}
             <Button variant="default" size="sm" onClick={openCreate}><Plus className="size-4" />Tạo cấu hình</Button>
           </div>
-        }
+        )}
       />
 
       {formDialog}
 
-      <ConfirmDialog
-        open={pendingSave !== null}
-        onOpenChange={(open) => { if (!open) setPendingSave(null); }}
-        title="Lưu thay đổi cấu hình đang dùng?"
-        description={`Cấu hình này đang dùng cho ${selected?.usedByPeriodCount ?? 0} kỳ thi đua. Kết quả xếp loại của các kỳ đó sẽ thay đổi theo mức mới. Thao tác này không thể hoàn tác.`}
-        confirmLabel="Xác nhận lưu"
-        variant="destructive"
-        onConfirm={() => {
-          if (pendingSave) updateMutation.mutate(pendingSave);
-          setPendingSave(null);
-        }}
-      />
+      {isAdminMockup ? (
+        <ConfirmDialog
+          open={pendingUpdate !== null}
+          onOpenChange={(open) => { if (!open) setPendingUpdate(null); }}
+          title="Lưu thay đổi cấu hình đang dùng?"
+          description={`Cấu hình này đang dùng cho ${usedByPeriodCount} kỳ thi đua. Thay đổi cấu hình có thể làm thay đổi kết quả xếp loại của các kỳ này. Thao tác này không thể hoàn tác.`}
+          confirmLabel="Xác nhận lưu"
+          variant="default"
+          onConfirm={() => {
+            if (pendingUpdate && pendingUpdate.id === selected?.id && !updateMutation.isPending) {
+              updateMutation.mutate(pendingUpdate);
+            }
+            setPendingUpdate(null);
+          }}
+        />
+      ) : (
+        <ConfirmDialog
+          open={pendingSave !== null}
+          onOpenChange={(open) => { if (!open) setPendingSave(null); }}
+          title="Lưu thay đổi cấu hình đang dùng?"
+          description={`Cấu hình này đang dùng cho ${selected?.usedByPeriodCount ?? 0} kỳ thi đua. Kết quả xếp loại của các kỳ đó sẽ thay đổi theo mức mới. Thao tác này không thể hoàn tác.`}
+          confirmLabel="Xác nhận lưu"
+          variant="destructive"
+          onConfirm={() => {
+            if (pendingSave) updateMutation.mutate(pendingSave);
+            setPendingSave(null);
+          }}
+        />
+      )}
       <ConfirmDialog
         open={deleteOpen && Boolean(selected)}
         onOpenChange={setDeleteOpen}
@@ -431,7 +549,18 @@ export default function ScoringConfigManagementPage({ embedded = false }: { embe
         description={`Cấu hình "${selected?.name}" và ${selected?.levels.length ?? 0} mức xếp loại sẽ bị xóa vĩnh viễn.`}
         confirmLabel="Xóa"
         variant="destructive"
-        onConfirm={() => { if (selected) deleteMutation.mutate(selected.id); }}
+        onConfirm={() => {
+          if (isAdminMockup) {
+            if (!selected || deleteMutation.isPending) return;
+            if (usedByPeriodCount > 0) {
+              toast.error('Chỉ xóa được cấu hình điểm chưa dùng.');
+              return;
+            }
+            deleteMutation.mutate(selected.id);
+            return;
+          }
+          if (selected) deleteMutation.mutate(selected.id);
+        }}
       />
     </div>
   );

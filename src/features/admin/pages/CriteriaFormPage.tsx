@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useScoreStore } from '@/store/scoreStore';
+import { useAuthStore } from '@/store/authStore';
+import { useCanCriteria } from '@/hooks/useAuth';
 import { PageHeader, EmptyState } from '@/components/core';
 import { Button } from '@/components/core';
 import { Input } from '@/components/ui/input';
@@ -27,6 +29,12 @@ export default function CriteriaFormPage() {
 
   const isNew = id === 'new';
   const existing = useMemo(() => criteriaTables.find((t) => t.id === id), [criteriaTables, id]);
+  const isAdminRole = useAuthStore((s) => s.user?.role) === 'ADMIN';
+  const canCriteria = useCanCriteria();
+  const canCreate = canCriteria('create');
+  const canEdit = canCriteria('edit');
+  const canManageChildren = canCriteria('manage-children');
+  const lockedGroup = isAdminRole && !isNew && existing && existing.status !== 'DRAFT' ? existing : null;
 
   const [name, setName] = useState('');
   const [openDate, setOpenDate] = useState('');
@@ -63,8 +71,14 @@ export default function CriteriaFormPage() {
     );
   }
 
-  const addItem = () => setItems([...items, { name: '', maxScore: 0 }]);
-  const removeItem = (idx: number) => setItems(items.filter((_, i) => i !== idx));
+  const addItem = () => {
+    if (!canCreate || !canManageChildren) return;
+    setItems([...items, { name: '', maxScore: 0 }]);
+  };
+  const removeItem = (idx: number) => {
+    if (!canEdit || !canManageChildren || items.length === 1) return;
+    setItems(items.filter((_, i) => i !== idx));
+  };
   const updateItem = (idx: number, field: 'name' | 'maxScore', value: string | number) => {
     const next = [...items];
     next[idx] = { ...next[idx], [field]: field === 'maxScore' ? Number(value) || 0 : value };
@@ -73,20 +87,29 @@ export default function CriteriaFormPage() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!(isNew ? canCreate : canEdit)) return;
     const valid = items.filter((i) => i.name.trim() && i.maxScore > 0);
-    if (!name.trim() || !openDate || !closeDate || valid.length === 0) {
+    const groupName = lockedGroup?.name ?? name;
+    if (!groupName.trim() || !openDate || !closeDate || valid.length === 0) {
       toast.error('Vui lòng nhập đầy đủ thông tin và ít nhất một tiêu chí hợp lệ.');
       return;
     }
     const totalScore = valid.reduce((sum, i) => sum + i.maxScore, 0);
+    if (lockedGroup) {
+      const previousTotal = lockedGroup.criteria.reduce((sum, item) => sum + (item.name.trim() && item.maxScore > 0 ? item.maxScore : 0), 0);
+      if (Math.abs(totalScore - previousTotal) > 1e-8) {
+        toast.error('Không thể thay đổi tổng điểm sau khi bảng tiêu chí đã áp dụng.');
+        return;
+      }
+    }
     if (isNew) {
       createCriteriaTable({ name, totalScore, openDate, closeDate, note, criteria: valid });
       toast.success('Đã tạo bảng tiêu chí mới');
     } else if (existing) {
       const updated: CriteriaTable = {
         ...existing,
-        name,
-        totalScore,
+        name: groupName,
+        totalScore: lockedGroup?.totalScore ?? totalScore,
         openDate,
         closeDate,
         note: note.trim() || undefined,
@@ -118,8 +141,15 @@ export default function CriteriaFormPage() {
           <CardContent className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="criteria-name">Tên bảng tiêu chí</Label>
-              <Input id="criteria-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="VD: Bảng tiêu chí 2026" />
+              <Input id="criteria-name" value={name} disabled={Boolean(lockedGroup)} aria-describedby={lockedGroup ? 'criteria-locked-fields' : undefined} onChange={(e) => setName(e.target.value)} placeholder="VD: Bảng tiêu chí 2026" />
             </div>
+            {lockedGroup && (
+              <div className="space-y-1.5">
+                <Label htmlFor="criteria-total-score">Tổng điểm</Label>
+                <Input id="criteria-total-score" value={lockedGroup.totalScore} disabled aria-describedby="criteria-locked-fields" />
+                <p id="criteria-locked-fields" className="text-xs text-muted-foreground">Tên bảng và tổng điểm không thể thay đổi sau khi bảng tiêu chí đã áp dụng.</p>
+              </div>
+            )}
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="open-date">Ngày mở</Label>
@@ -158,7 +188,7 @@ export default function CriteriaFormPage() {
         <Card>
           <CardHeader className="pb-3 flex flex-row items-center justify-between">
             <CardTitle className="text-base font-semibold">Danh sách tiêu chí con</CardTitle>
-            <Button type="button" variant="success" size="sm" onClick={addItem}>
+              <Button type="button" criteriaAction="create" variant="success" size="sm" disabled={!canCreate || !canManageChildren} onClick={addItem}>
               <Plus className="h-4 w-4 ml-1.5" /> Thêm
             </Button>
           </CardHeader>
@@ -191,7 +221,7 @@ export default function CriteriaFormPage() {
                   size="icon-sm"
                   className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => removeItem(idx)}
-                  disabled={items.length === 1}
+                  disabled={items.length === 1 || !canEdit || !canManageChildren}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -201,7 +231,7 @@ export default function CriteriaFormPage() {
         </Card>
 
         <div className="flex justify-end">
-          <Button type="submit" action={isNew ? 'create' : 'edit'} variant="default">
+          <Button type="submit" criteriaAction={isNew ? 'create' : 'edit'} variant="default" disabled={!(isNew ? canCreate : canEdit)}>
             <Save className="h-4 w-4 ml-2" /> Lưu bảng tiêu chí
           </Button>
         </div>

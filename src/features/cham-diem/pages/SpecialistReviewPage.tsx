@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient, useQueries } from '@tanstack/react-query';
 import { getGetApiV1CriteriaGroupsQueryKey, getGetApiV1CriteriaGroupsIdQueryKey } from '@/api/endpoints/criteria-groups';
 import { getGetApiV1SubmissionsQueryKey, getGetApiV1SubmissionsIdQueryKey, getGetApiV1CriteriaGroupsGroupIdSubmissionsQueryKey } from '@/api/endpoints/submissions';
@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ChevronUp,
   ChevronsUpDown,
+  Columns3,
   Download,
   Edit3,
   Eye,
@@ -51,6 +52,16 @@ import { TableSortSelect, type TableSortOption } from '@/components/core/TableSo
 import { sortTableRows, toggleTableSort, type TableSortState } from '@/lib/tableSorting';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { APPROVAL_TABS } from '@/components/layout/approvalTabs';
 import { DeadlineExtensionDialog, ForwardingDocumentsDialog, ForwardSubmissionDialog, RevisionRequestDialog } from '@/features/workflow/components';
 import { getSpecialistSubmissionPermissions, isRealSubmission, specialistApi, type ScoringRole, type SubmissionApi, type SubmissionResultFile, type SubmissionResultItem, type SubmissionStage } from '@/features/cham-diem/api/specialistApi';
 import { getSpecialistGroupProgress } from '@/features/cham-diem/utils/specialistGroupProgress';
@@ -64,12 +75,13 @@ import {
   type LocalitySortDirection,
   type LocalitySortValue,
 } from '@/features/cham-diem/utils/localitySorting';
-import { buildScoreEntryUrl } from '@/features/cham-diem/utils/scoreEntryNavigation';
+import { buildScoreEntryUrl, isScoreEntryView } from '@/features/cham-diem/utils/scoreEntryNavigation';
 import { filterSubmissionsByStage } from '@/features/cham-diem/utils/submissionStageFilter';
 import type { CriteriaGroupApi } from '@/features/admin/api/criteriaGroupsApi';
 import { getRevisionNotes, leaderRevisionNotesForResult, resolveHistoryAction, revisionNoteForResult, translateLegacyReason, type RevisionNote, type RevisionRequestStage } from '../revisionNotes';
 import { useAuthStore } from '@/store/authStore';
 import { usePeriodStore } from '@/store/periodStore';
+import { useUIStore } from '@/store/uiStore';
 import { clustersApi } from '@/features/admin/api/clustersApi';
 import { periodsApi } from '@/features/admin/api/periodsApi';
 import {
@@ -182,6 +194,8 @@ interface LocalityRow {
   completionRate: string;
   overallStatus: LocalityOverallStatus;
   hasNewSubmissions: boolean;
+  hasNewUpdate: boolean;
+  newSubmissionCount?: number;
   hasModificationRequest: boolean;
   submissionIds: string[];
 }
@@ -198,6 +212,7 @@ interface SpecialistReviewPageProps {
 
 type SubmissionStageFilter = '' | SubmissionStage | string;
 type GroupStatusFilter = '' | SpecialistCriteriaGroup['status'];
+type AdminM2SortValue = LocalitySortValue | 'name-asc' | 'name-desc';
 
 const QUICK_STAGE_FILTERS_BY_ROLE: Record<ScoringRole, Array<{ value: SubmissionStageFilter; label: string }>> = {
   SCORER: [
@@ -259,6 +274,47 @@ const SPECIALIST_GROUP_COLUMNS = [
   { id: 'bonus-score', label: 'Điểm thưởng' },
   { id: 'status', label: 'Trạng thái hồ sơ' },
 ];
+
+/** Cột bảng danh sách địa phương phiên bản M2 cho ADMIN (khớp Hình 4). */
+const ADMIN_M2_LOCALITY_COLUMNS = [
+  { id: 'locality', label: 'Tên địa phương', width: '22%', sort: 'name', align: 'text-left' },
+  { id: 'completion', label: 'Nhóm tiêu chí đã hoàn thành', width: '23%', sort: 'completion', align: 'text-left' },
+  { id: 'status', label: 'Trạng thái hồ sơ', width: '15%', sort: 'status', align: 'text-center' },
+  { id: 'new-submissions', label: 'Tiêu chí mới nộp', width: '15%', sort: null, align: 'text-center' },
+  { id: 'updates', label: 'Cập nhật mới', width: '12%', sort: null, align: 'text-center' },
+  { id: 'actions', label: 'Thao tác', width: '13%', sort: null, align: 'text-right' },
+] as const;
+
+type AdminM2ColumnId = (typeof ADMIN_M2_LOCALITY_COLUMNS)[number]['id'];
+const ADMIN_M2_OPTIONAL_COLUMNS = ADMIN_M2_LOCALITY_COLUMNS.filter(({ id }) => id !== 'locality' && id !== 'actions');
+
+const ADMIN_M2_FILTERS: Array<{ value: SubmissionStageFilter; label: string }> = [
+  { value: '', label: 'Tất cả' },
+  { value: 'LocalSubmitted', label: 'Chờ chấm' },
+  { value: 'ScorerRevisionRequested', label: 'Yêu cầu chỉnh sửa từ Lãnh đạo ban' },
+  { value: 'RequiresRevision', label: 'ĐP yêu cầu chỉnh sửa' },
+  { value: 'ScorerSubmitted,ReviewerApproved,SpecialistApproved', label: 'Đã gửi Lãnh đạo ban' },
+];
+
+const ADMIN_M2_PENDING_STAGE_FILTERS = new Set(['LocalSubmitted', 'ScorerRevisionRequested', 'RequiresRevision']);
+
+const ADMIN_M2_STATUS_FILTER_OPTIONS: Array<{ value: LocalityOverallStatus; label: string }> = [
+  { value: 'CHUA_NOP', label: LOCALITY_STATUS_LABELS.CHUA_NOP },
+  { value: 'CHO_DUYET', label: LOCALITY_STATUS_LABELS.CHO_DUYET },
+  { value: 'YEU_CAU_SUA', label: LOCALITY_STATUS_LABELS.YEU_CAU_SUA },
+  { value: 'DA_DUYET', label: LOCALITY_STATUS_LABELS.DA_DUYET },
+  { value: 'CHUA_DEN_LUOT', label: LOCALITY_STATUS_LABELS.CHUA_DEN_LUOT },
+];
+
+/** Stage đang chờ xử lý tại từng cấp trên luồng duyệt. */
+const ADMIN_M2_FLOW_STAGE_BY_TAB: Record<(typeof APPROVAL_TABS)[number]['value'], SubmissionStage> = {
+  'chuyen-vien-cap-2': 'LocalSubmitted',
+  'lanh-dao-ban': 'ScorerSubmitted',
+  'chuyen-vien-truong': 'ReviewerApproved',
+  'lanh-dao': 'SpecialistApproved',
+  'hoi-dong': 'LeaderApproved',
+  'ban-thuong-truc': 'CouncilApproved',
+};
 
 /** Danh sách cột dạng nháp để FilterDropdown chỉ áp dụng sau khi bấm Xác nhận. */
 function ColumnVisibilityDraftControl({
@@ -1607,6 +1663,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const localityCode = diaPhuongId?.replace(/^loc-/i, '');
   const isEmbedded = Boolean(embeddedDetail);
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const userRole = useAuthStore((s) => s.user?.role);
   const [searchParams] = useSearchParams();
@@ -1624,6 +1681,17 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
       : userRole === 'ADMIN'
         ? adminViewRole ?? (basePath === '/thi-dua/cham-diem' ? 'SCORER' : 'SPECIALIST')
         : 'SPECIALIST';
+  // M2 chỉ áp dụng cho ADMIN tại đúng tuyến danh sách Duyệt (Chuyên viên cấp 2),
+  // không áp dụng cho detail, route lồng, vai trò mô phỏng (`as`) hay user không phải ADMIN.
+  const isAdminM2List =
+    userRole === 'ADMIN' &&
+    !isEmbedded &&
+    !diaPhuongId &&
+    !nhomTieuChiId &&
+    basePath === '/thi-dua/cham-diem' &&
+    location.pathname.replace(/\/+$/, '') === '/thi-dua/cham-diem' &&
+    isScoreEntryView(searchParams) &&
+    !searchParams.has('as');
   const {
     filters: { localitySearch, submissionStageFilter, groupSearch, groupStatusFilter, groupSortFilter, groupYearFilter, groupPeriodFilter },
     setters: {
@@ -1676,7 +1744,9 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const [approving, setApproving] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [selectedLocalityId, setSelectedLocalityId] = useState<string | null>(null);
-  const [localitySort, setLocalitySort] = useState<LocalitySortValue>('');
+  const [localitySort, setLocalitySort] = useState<AdminM2SortValue>('');
+  const [adminM2StatusFilter, setAdminM2StatusFilter] = useState<LocalityOverallStatus | ''>('');
+  const [hiddenAdminM2Columns, setHiddenAdminM2Columns] = useState<Partial<Record<AdminM2ColumnId, boolean>>>({});
   const [criterionSort, setCriterionSort] = useState<TableSortState>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [selectedCriterionId, setSelectedCriterionId] = useState<string | null>(null);
@@ -1703,6 +1773,14 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     window.localStorage.setItem('table-columns:specialist-criteria-groups', JSON.stringify(groupColumnVisibility));
   }, [groupColumnVisibility]);
 
+  // DataTable của màn chọn kỳ có thể để lại stickyTitle trong store sau khi điều hướng.
+  useEffect(() => {
+    if (!isAdminM2List) return;
+    const { setStickyTitle, setStickyDescription } = useUIStore.getState();
+    setStickyTitle(null);
+    setStickyDescription(null);
+  }, [isAdminM2List]);
+
   const hiddenGroupColumnRules = useMemo(() => SPECIALIST_GROUP_COLUMNS
     .map((column, index) => groupColumnVisibility[column.id] === false
       ? `[data-column-visibility-table="specialist-criteria-groups"] colgroup > :nth-child(${index + 1}) { display: none; width: 0 !important; }\n[data-column-visibility-table="specialist-criteria-groups"] tr > :nth-child(${index + 1}) { display: none; }`
@@ -1719,10 +1797,12 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const isDetailRoute = Boolean(nhomTieuChiId);
   // Tab "Tất cả" cần cả row tổng hợp hasSubmission=false để địa phương chưa nộp
   // vẫn xuất hiện. Trang chi tiết chỉ tải submissions thuộc nhóm đang xem.
-  const includeUnsubmitted = !submissionStageFilter;
+  // M2 dùng đủ dữ liệu của kỳ để số đếm và tiến độ không đổi khi lọc theo tab.
+  const listQueryStage = isAdminM2List ? '' : activeSubmissionStage;
+  const includeUnsubmitted = isAdminM2List ? true : !submissionStageFilter;
   const allSubmissionsQuery = useQuery({
-    queryKey: dataQueryKey(getGetApiV1SubmissionsQueryKey(), { view: 'all', stage: activeSubmissionStage || undefined, includeUnsubmitted: includeUnsubmitted || undefined, period: activeLocalityPeriod || undefined, sortBy: 'createdAt', sortOrder: 'desc' }),
-    queryFn: () => listEverySubmission(activeSubmissionStage, includeUnsubmitted, activeLocalityPeriod),
+    queryKey: dataQueryKey(getGetApiV1SubmissionsQueryKey(), { view: 'all', stage: listQueryStage || undefined, includeUnsubmitted: includeUnsubmitted || undefined, period: activeLocalityPeriod || undefined, sortBy: 'createdAt', sortOrder: 'desc' }),
+    queryFn: () => listEverySubmission(listQueryStage, includeUnsubmitted, activeLocalityPeriod),
     enabled: !isDetailRoute,
   });
   const detailGroupSubmissionsQuery = useQuery({
@@ -1734,10 +1814,10 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     const items = isDetailRoute
       ? (detailGroupSubmissionsQuery.data?.items ?? [])
       : (allSubmissionsQuery.data?.items ?? []);
-    return !isDetailRoute && !diaPhuongId
+    return !isDetailRoute && !diaPhuongId && !isAdminM2List
       ? filterSubmissionsByStage(items, submissionStageFilter)
       : items;
-  }, [allSubmissionsQuery.data?.items, detailGroupSubmissionsQuery.data?.items, diaPhuongId, isDetailRoute, submissionStageFilter]);
+  }, [allSubmissionsQuery.data?.items, detailGroupSubmissionsQuery.data?.items, diaPhuongId, isAdminM2List, isDetailRoute, submissionStageFilter]);
   const groupsQuery = useQuery({
     queryKey: dataQueryKey(getGetApiV1CriteriaGroupsQueryKey(), { view: 'list', page: 1, pageSize: 100 }),
     queryFn: () => specialistApi.listCriteriaGroups({ page: 1, pageSize: 100 }),
@@ -1781,6 +1861,13 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
               ? 'CHUA_DEN_LUOT'
               : 'DA_DUYET';
       const completedGroupCount = realSubs.filter((s) => STAGE_TO_GROUP_STATUS_BY_ROLE[scoringRole][s.currentStage] === 'DA_CHAM').length;
+      // "Cập nhật mới" chỉ dựa vào tín hiệu thật: hồ sơ có updatedAt sau createdAt.
+      const hasNewUpdate = realSubs.some((s) => {
+        if (!s.updatedAt) return false;
+        const updated = Date.parse(s.updatedAt);
+        const created = Date.parse(s.createdAt);
+        return Number.isFinite(updated) && Number.isFinite(created) && updated > created;
+      });
       return {
         localityId: wardCode,
         localityName: subs[0]?.localityFullName ?? subs[0]?.createdByUsername ?? wardCode,
@@ -1788,11 +1875,15 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         completionRate: `${completedGroupCount}/${totalAppliedGroups}`,
         overallStatus,
         hasNewSubmissions: statuses.includes('CHO_DUYET'),
+        hasNewUpdate,
+        newSubmissionCount: isAdminM2List
+          ? new Set(realSubs.filter((submission) => submission.currentStage === 'LocalSubmitted').map((submission) => submission.criteriaGroupId)).size
+          : undefined,
         hasModificationRequest: statuses.includes('YEU_CAU_SUA'),
         submissionIds: realSubs.map((s) => s.id),
       };
     });
-  }, [scoringRole, totalAppliedGroups, visibleSubmissionItems]);
+  }, [isAdminM2List, scoringRole, totalAppliedGroups, visibleSubmissionItems]);
 
   // Submissions của địa phương đang chọn (bỏ qua row tổng hợp chưa nộp và submission Draft).
   const localitySubmissions = useMemo(
@@ -2031,18 +2122,44 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     [groupPeriodFilter, localityGroups],
   );
 
+  const adminM2TabLocalityIds = useMemo(() => {
+    if (!isAdminM2List || !allSubmissionsQuery.isSuccess) return null;
+    const items = allSubmissionsQuery.data.items;
+    return new Map(ADMIN_M2_FILTERS.map(({ value }) => [
+      value,
+      new Set(filterSubmissionsByStage(items, value).map(getSubmissionLocalityCode)),
+    ]));
+  }, [allSubmissionsQuery.data, allSubmissionsQuery.isSuccess, isAdminM2List]);
+  const adminM2FlowCounts = useMemo(() => {
+    if (!isAdminM2List || !allSubmissionsQuery.isSuccess) return null;
+    const idsByStage = new Map<SubmissionStage, Set<string>>();
+    for (const submission of allSubmissionsQuery.data.items) {
+      if (!isRealSubmission(submission) || !submission.id) continue;
+      const ids = idsByStage.get(submission.currentStage) ?? new Set<string>();
+      ids.add(submission.id);
+      idsByStage.set(submission.currentStage, ids);
+    }
+    return new Map(APPROVAL_TABS.map(({ value }) => [value, idsByStage.get(ADMIN_M2_FLOW_STAGE_BY_TAB[value])?.size ?? 0]));
+  }, [allSubmissionsQuery.data, allSubmissionsQuery.isSuccess, isAdminM2List]);
+
   const filteredLocalityRows = useMemo(() => {
     const stripMarks = (value: string) => value.toLocaleLowerCase('vi').replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const keyword = stripMarks(debouncedLocalitySearch.trim());
+    const stageLocalityIds = adminM2TabLocalityIds?.get(submissionStageFilter);
     return localityRows.filter((row) => {
       const matchesSearch = !keyword || stripMarks(`${row.localityId} ${row.localityName}`).includes(keyword);
-      return matchesSearch;
+      return matchesSearch
+        && (!stageLocalityIds || stageLocalityIds.has(row.localityId))
+        && (!isAdminM2List || !adminM2StatusFilter || row.overallStatus === adminM2StatusFilter);
     });
-  }, [localityRows, debouncedLocalitySearch]);
-  const sortedLocalityRows = useMemo(
-    () => sortLocalityRows(filteredLocalityRows, localitySort),
-    [filteredLocalityRows, localitySort],
-  );
+  }, [adminM2StatusFilter, adminM2TabLocalityIds, debouncedLocalitySearch, isAdminM2List, localityRows, submissionStageFilter]);
+  const sortedLocalityRows = useMemo(() => {
+    if (localitySort === 'name-asc' || localitySort === 'name-desc') {
+      const factor = localitySort === 'name-asc' ? 1 : -1;
+      return [...filteredLocalityRows].sort((left, right) => left.localityName.localeCompare(right.localityName, 'vi') * factor);
+    }
+    return sortLocalityRows(filteredLocalityRows, localitySort);
+  }, [filteredLocalityRows, localitySort]);
 
   // Danh sách cụm thi đua — group địa phương theo cụm ở màn danh sách.
   const clustersQuery = useQuery({
@@ -2050,14 +2167,14 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     queryFn: () => clustersApi.list(),
     enabled: !diaPhuongId,
   });
-  const [collapsedClusters, setCollapsedClusters] = useState<Set<string>>(new Set());
-  const toggleClusterCollapse = (key: string) =>
-    setCollapsedClusters((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const [clusterCollapse, setClusterCollapse] = useState<Record<string, boolean>>({});
+  const clusterCollapseKey = (key: string) => isAdminM2List ? `admin-m2:${key}` : key;
+  const isClusterCollapsed = (key: string, index: number) =>
+    clusterCollapse[clusterCollapseKey(key)] ?? (
+      isAdminM2List && index > 0 && !localitySearch.trim() && !submissionStageFilter && !adminM2StatusFilter
+    );
+  const toggleClusterCollapse = (key: string, isCollapsed: boolean) =>
+    setClusterCollapse((previous) => ({ ...previous, [clusterCollapseKey(key)]: !isCollapsed }));
 
   // Gom các địa phương theo cụm (giữ nguyên thứ tự sort bên trong từng cụm).
   // Chưa cấu hình cụm nào / không tải được cụm → một section phẳng không header.
@@ -2092,8 +2209,9 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
     const visibleRows = filteredLocalityRows;
     const sortedRows = sortedLocalityRows;
     const selectedLocality = visibleRows.find((row) => row.localityId === selectedLocalityId);
-    const completionSortDirection = getLocalitySortDirection(localitySort, 'completion');
-    const statusSortDirection = getLocalitySortDirection(localitySort, 'status');
+    const completionSortDirection = getLocalitySortDirection(localitySort as LocalitySortValue, 'completion');
+    const statusSortDirection = getLocalitySortDirection(localitySort as LocalitySortValue, 'status');
+    const nameSortDirection: LocalitySortDirection | undefined = localitySort === 'name-asc' ? 'asc' : localitySort === 'name-desc' ? 'desc' : undefined;
     if (allSubmissionsQuery.isLoading || groupsQuery.isLoading) {
       return <div className="space-y-6"><PageHeader title="Danh sách địa phương" description="COL.01.05 · Theo dõi tiến độ và trạng thái hồ sơ" /><PageLoading label="Đang tải danh sách địa phương…" /></div>;
     }
@@ -2181,6 +2299,338 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           <Button variant="info" className="mt-4 w-full sm:w-auto" onClick={() => navigate(withGroupPeriodFilter(`${basePath}/${row.localityId}`))}><Eye className="size-4" />Xem hồ sơ</Button>
         </article>
     );
+
+    if (isAdminM2List) {
+      const periodLabel = groupPeriodOptions.find((option) => option.value === groupPeriodFilter)?.label ?? '';
+      const totalLocalityCount = localityRows.length;
+      const descriptionParts = [
+        ...periodLabel.split('·').map((part) => part.trim()),
+        'Cấp xã, phường',
+        `${totalLocalityCount} địa phương`,
+        'Theo dõi tiến độ và trạng thái hồ sơ',
+      ].filter(Boolean);
+      const adminM2Description = descriptionParts
+        .filter((part, index) => descriptionParts.findIndex((item) => item.toLowerCase() === part.toLowerCase()) === index)
+        .join(' · ');
+      const visibleAdminColumns = ADMIN_M2_LOCALITY_COLUMNS.filter((column) => column.id === 'locality' || column.id === 'actions' || !hiddenAdminM2Columns[column.id]);
+      const onAdminM2PeriodChange = (value: string) => {
+        setGroupPeriodFilter(value);
+        usePeriodStore.getState().setSelectedPeriod(value || null);
+        setSelectedLocalityId(null);
+      };
+      const openAdminM2Locality = (localityId: string) => navigate(withGroupPeriodFilter(`${basePath}/${localityId}`));
+      const renderAdminM2Row = (row: LocalityRow, indented = false) => {
+        const [completedCount, totalCount] = row.completionRate.split('/').map((part) => Number(part.trim()) || 0);
+        const completionPercent = totalCount > 0 ? Math.min(100, Math.round((completedCount / totalCount) * 100)) : 0;
+        const newSubmissionCount = row.newSubmissionCount ?? 0;
+        const cells: Record<AdminM2ColumnId, ReactNode> = {
+          locality: (
+            <div className="flex items-center gap-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-4" /></span>
+              <div className="min-w-0">
+                <p className="font-semibold leading-5 text-foreground">{row.localityName}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Mã {row.localityId}</p>
+              </div>
+            </div>
+          ),
+          completion: (
+            <div className="flex items-center gap-3">
+              <span className="shrink-0 whitespace-nowrap font-semibold leading-none tabular-nums text-foreground">{row.completionRate}</span>
+              <span
+                role="progressbar"
+                aria-valuenow={completionPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-1.5 min-w-0 max-w-[160px] flex-1 overflow-hidden rounded-full bg-muted"
+              >
+                <span className="block h-full rounded-full bg-success transition-all duration-300" style={{ width: `${completionPercent}%` }} />
+              </span>
+            </div>
+          ),
+          status: <OverallStatusBadge status={row.overallStatus} />,
+          'new-submissions': newSubmissionCount > 0 ? <Badge variant="secondary">{newSubmissionCount} nhóm</Badge> : <span className="text-muted-foreground/70">—</span>,
+          updates: row.hasNewUpdate ? <Badge variant="info">Có cập nhật</Badge> : <span className="text-muted-foreground/70">—</span>,
+          actions: (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1 rounded-md border-border bg-card px-2.5 text-xs font-medium"
+              onClick={(event) => { event.stopPropagation(); openAdminM2Locality(row.localityId); }}
+            >
+              Mở hồ sơ<ChevronRight className="size-3.5" />
+            </Button>
+          ),
+        };
+        return (
+          <TableRow
+            key={row.localityId}
+            className="transition-colors hover:bg-muted/70"
+            onDoubleClick={() => openAdminM2Locality(row.localityId)}
+          >
+            {visibleAdminColumns.map((column) => (
+              <TableCell
+                key={column.id}
+                className={cn(
+                  'px-4 py-3.5 align-middle',
+                  column.align === 'text-center' && 'text-center',
+                  column.align === 'text-right' && 'text-right',
+                  column.id === 'locality' && indented && 'border-l-[3px] border-l-primary/15 pl-9',
+                )}
+              >
+                {cells[column.id]}
+              </TableCell>
+            ))}
+          </TableRow>
+        );
+      };
+
+      return (
+        <div className="space-y-4">
+          <PageHeader
+            title="Danh sách địa phương"
+            description={adminM2Description}
+            className="!border-b-0 !pb-0"
+            actions={<PeriodSelect value={groupPeriodFilter} onChange={onAdminM2PeriodChange} options={groupPeriodOptions} className="w-[380px] max-w-full" />}
+          />
+
+          <div className="overflow-hidden rounded-lg border border-border bg-card shadow-[0_2px_12px_-4px_rgba(0,32,96,0.07)]">
+            <div className="border-b border-border px-4 py-3 sm:px-5">
+              <div className="flex flex-nowrap items-center gap-x-2 overflow-x-auto rounded-lg border border-border bg-muted/20 px-3 py-2 text-[13px]">
+                <span className="shrink-0 font-medium text-muted-foreground">Luồng duyệt</span>
+                {APPROVAL_TABS.map((tab, index) => {
+                  const count = adminM2FlowCounts?.get(tab.value);
+                  return (
+                    <Fragment key={tab.value}>
+                      {index > 0 && <ChevronRight className="size-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />}
+                      <span className={cn(
+                        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1',
+                        index === 0 ? 'border-accent/60 bg-accent/15 font-semibold text-foreground' : 'border-transparent text-muted-foreground',
+                      )}>
+                        <span>{index + 1}. {tab.label}</span>
+                        {count !== undefined && count > 0 && index < 2 && <span className="rounded-full bg-primary/10 px-1.5 text-xs font-semibold tabular-nums text-primary">{count}</span>}
+                      </span>
+                    </Fragment>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-b border-border px-4 py-3 sm:px-5">
+              <Tabs value={submissionStageFilter || 'ALL'} onValueChange={(value) => setSubmissionStageFilter(value === 'ALL' ? '' : value as SubmissionStageFilter)}>
+                <TabsList variant="line" className="h-auto w-full flex-wrap justify-start gap-1 pb-1">
+                  {ADMIN_M2_FILTERS.map((filter) => {
+                    const count = adminM2TabLocalityIds?.get(filter.value)?.size;
+                    const hasPending = Boolean(filter.value && count && count > 0 && ADMIN_M2_PENDING_STAGE_FILTERS.has(filter.value));
+                    return (
+                      <TabsTrigger
+                        key={filter.value || 'ALL'}
+                        value={filter.value || 'ALL'}
+                        className={cn('!flex-none h-9 gap-1.5 rounded-md px-3 after:bg-primary', hasPending && 'text-foreground')}
+                      >
+                        <span>{filter.label}</span>
+                        {count !== undefined && (
+                          <span className={cn('rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums', hasPending ? 'bg-[#F2B233] text-[#1F1B1A]' : 'bg-muted text-muted-foreground')}>
+                            {count}
+                          </span>
+                        )}
+                      </TabsTrigger>
+                    );
+                  })}
+                </TabsList>
+              </Tabs>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-4 sm:px-5">
+              <div className="relative h-10 w-[380px] max-w-full shrink-0">
+                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  aria-label="Tìm kiếm địa phương"
+                  value={localitySearch}
+                  onChange={(event) => setLocalitySearch(event.target.value)}
+                  placeholder="Tìm theo tên hoặc mã địa phương..."
+                  className="h-10 pl-9"
+                />
+              </div>
+              <FilterDropdown
+                activeCount={(adminM2StatusFilter ? 1 : 0) + (localitySort ? 1 : 0)}
+                activeFilters={adminM2StatusFilter ? [{ label: 'Trạng thái', value: LOCALITY_STATUS_LABELS[adminM2StatusFilter], onClear: () => setAdminM2StatusFilter('') }] : undefined}
+                onClear={() => { setAdminM2StatusFilter(''); setLocalitySort(''); }}
+                openBelow
+                className="[&>span>button]:!border-border [&>span>button]:!bg-card [&>span>button]:!text-foreground [&>span>button]:!shadow-none [&>span>button]:hover:!bg-muted [&>span>button>span]:!bg-[#E8B923] [&>span>button>span]:!text-[#1F1B1A]"
+              >
+                <FilterSelect
+                  label="Trạng thái hồ sơ"
+                  value={adminM2StatusFilter}
+                  onChange={(value) => setAdminM2StatusFilter(value as LocalityOverallStatus | '')}
+                  options={ADMIN_M2_STATUS_FILTER_OPTIONS}
+                />
+                <FilterSelect
+                  label="Sắp xếp"
+                  value={localitySort}
+                  onChange={(value) => setLocalitySort(value as LocalitySortValue)}
+                  options={[...LOCALITY_SORT_OPTIONS]}
+                  allLabel="Mặc định"
+                />
+              </FilterDropdown>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 rounded-lg px-3 text-[13px] font-normal">
+                      <Columns3 className="size-4" />Cột hiển thị
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent align="start" className="w-60">
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Cột hiển thị</DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {ADMIN_M2_OPTIONAL_COLUMNS.map((column) => (
+                      <DropdownMenuCheckboxItem
+                        key={column.id}
+                        checked={!hiddenAdminM2Columns[column.id]}
+                        onCheckedChange={(checked) => setHiddenAdminM2Columns((previous) => ({ ...previous, [column.id]: !checked }))}
+                      >
+                        {column.label}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <p className="ml-auto text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">{visibleRows.length}</span> kết quả
+              </p>
+            </div>
+
+            <div className="hidden xl:block">
+              <Table className="w-full min-w-[1120px] table-fixed">
+                <colgroup>
+                  {visibleAdminColumns.map((column) => <col key={column.id} style={{ width: column.width }} />)}
+                </colgroup>
+                <TableHeader>
+                  <TableRow className="bg-primary hover:bg-primary">
+                    {visibleAdminColumns.map((column, index) => {
+                      const sortDirection = column.sort === 'name'
+                        ? nameSortDirection
+                        : column.sort === 'completion'
+                          ? completionSortDirection
+                          : column.sort === 'status'
+                            ? statusSortDirection
+                            : undefined;
+                      const alignClass = column.align === 'text-center' ? 'text-center' : column.align === 'text-right' ? 'text-right' : 'text-left';
+                      const separatorClass = index < visibleAdminColumns.length - 1 ? 'border-r border-white/30' : '';
+                      const toggleSort = () => setLocalitySort((current) => {
+                        if (column.sort === 'name') {
+                          return current === 'name-asc' ? 'name-desc' : current === 'name-desc' ? '' : 'name-asc';
+                        }
+                        return toggleLocalitySort(current as LocalitySortValue, column.sort as 'completion' | 'status');
+                      });
+                      return (
+                        <TableHead
+                          key={column.id}
+                          aria-sort={sortDirection === 'asc' ? 'ascending' : sortDirection === 'desc' ? 'descending' : undefined}
+                          className={cn('bg-primary px-4 py-3 text-[13px] leading-5 text-primary-foreground', alignClass, separatorClass, column.sort && 'p-0')}
+                        >
+                          {column.sort ? (
+                            <button
+                              type="button"
+                              aria-label={`Sắp xếp theo ${column.label}${sortDirection ? (sortDirection === 'asc' ? ' tăng dần' : ' giảm dần') : ''}`}
+                              onClick={toggleSort}
+                              className={cn('flex w-full cursor-pointer items-center gap-1 px-4 py-3 leading-5 transition-colors hover:text-primary-foreground/75', alignClass === 'text-center' ? 'justify-center' : 'justify-start')}
+                            >
+                              <span>{column.label}</span>
+                              <LocalitySortIcon direction={sortDirection} />
+                            </button>
+                          ) : column.label}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {clusterSections.map((section, index) => {
+                    const isCollapsed = isClusterCollapsed(section.key, index);
+                    return (
+                      <Fragment key={section.key}>
+                        {section.name ? (
+                          <TableRow className={cn('transition-colors', isCollapsed ? 'bg-muted/40 hover:bg-muted/70' : 'bg-primary/[0.07] hover:bg-primary/10')}>
+                            <TableCell colSpan={visibleAdminColumns.length} className={cn('border-l-[3px] p-0', isCollapsed ? 'border-l-transparent' : 'border-l-primary')}>
+                              <button
+                                type="button"
+                                aria-expanded={!isCollapsed}
+                                onClick={() => toggleClusterCollapse(section.key, isCollapsed)}
+                                className="flex min-h-11 w-full cursor-pointer items-center gap-2 px-4 py-2 text-left outline-none transition-colors focus-visible:bg-primary/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+                              >
+                                <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', !isCollapsed && 'rotate-90 text-primary')} />
+                                <span className={cn('text-sm font-semibold', isCollapsed ? 'text-foreground' : 'text-primary')}>{section.name}</span>
+                                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{section.rows.length} địa phương</span>
+                              </button>
+                            </TableCell>
+                          </TableRow>
+                        ) : null}
+                        {isCollapsed ? null : section.rows.map((row) => renderAdminM2Row(row, Boolean(section.name)))}
+                      </Fragment>
+                    );
+                  })}
+                  {visibleRows.length === 0 && <TableRow><TableCell colSpan={visibleAdminColumns.length} className="h-28 text-center text-muted-foreground">Không có địa phương phù hợp.</TableCell></TableRow>}
+                </TableBody>
+              </Table>
+            </div>
+
+            <div className="space-y-4 px-4 py-4 sm:px-5 xl:hidden">
+              {sortedRows.length > 0 ? clusterSections.map((section, index) => {
+                const isCollapsed = isClusterCollapsed(section.key, index);
+                return (
+                  <div key={section.key} className="space-y-3">
+                    {section.name ? (
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleClusterCollapse(section.key, isCollapsed)}
+                        className={cn(
+                          'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
+                          isCollapsed ? 'border-border bg-muted/40' : 'border-primary/20 border-l-[3px] border-l-primary bg-primary/[0.07]',
+                        )}
+                      >
+                        <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', !isCollapsed && 'rotate-90 text-primary')} />
+                        <span className={cn('text-sm font-semibold', isCollapsed ? 'text-foreground' : 'text-primary')}>{section.name}</span>
+                        <span className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{section.rows.length} địa phương</span>
+                      </button>
+                    ) : null}
+                    {isCollapsed ? null : (
+                      <div className={cn('space-y-3', section.name && 'ml-1 border-l-2 border-primary/15 pl-3')}>
+                        {section.rows.map((row) => (
+                          <article key={row.localityId} className="rounded-lg border border-border bg-card p-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex min-w-0 items-start gap-3">
+                                <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><MapPin className="size-5" /></span>
+                                <div className="min-w-0">
+                                  <h3 className="font-semibold leading-5 text-foreground">{row.localityName}</h3>
+                                  <p className="mt-1 text-xs text-muted-foreground">Mã {row.localityId}</p>
+                                </div>
+                              </div>
+                              <OverallStatusBadge status={row.overallStatus} />
+                            </div>
+                            <dl className="mt-4 grid grid-cols-3 overflow-hidden rounded-md border border-border bg-border">
+                              <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Đã hoàn thành</dt><dd className="mt-1 font-semibold tabular-nums">{row.completionRate} nhóm</dd></div>
+                              <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Tiêu chí mới nộp</dt><dd className="mt-1 font-medium tabular-nums">{row.newSubmissionCount ?? 0}</dd></div>
+                              <div className="bg-card p-3"><dt className="text-xs text-muted-foreground">Cập nhật mới</dt><dd className="mt-1 font-medium">{row.hasNewUpdate ? 'Có cập nhật' : '—'}</dd></div>
+                            </dl>
+                            <Button type="button" variant="outline" size="sm" className="mt-4 h-8 gap-1 rounded-md px-2.5 text-xs font-medium" onClick={() => openAdminM2Locality(row.localityId)}>Mở hồ sơ<ChevronRight className="size-3.5" /></Button>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              }) : (
+                <p className="px-4 py-12 text-center text-sm text-muted-foreground">Không có địa phương phù hợp.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="space-y-6">
@@ -2280,7 +2730,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                     <button
                       type="button"
                       aria-label={`Sắp xếp theo Nhóm tiêu chí đã hoàn thành${completionSortDirection ? (completionSortDirection === 'asc' ? ' tăng dần' : ' giảm dần') : ''}`}
-                      onClick={() => setLocalitySort((current) => toggleLocalitySort(current, 'completion'))}
+                      onClick={() => setLocalitySort((current) => toggleLocalitySort(current as LocalitySortValue, 'completion'))}
                       className="flex w-full cursor-pointer items-center justify-center gap-1 px-4 py-3 text-center leading-5 transition-colors hover:text-primary-foreground/75"
                     >
                       <span>Nhóm tiêu chí đã hoàn thành</span>
@@ -2294,7 +2744,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                     <button
                       type="button"
                       aria-label={`Sắp xếp theo Trạng thái hồ sơ${statusSortDirection ? (statusSortDirection === 'asc' ? ' tăng dần' : ' giảm dần') : ''}`}
-                      onClick={() => setLocalitySort((current) => toggleLocalitySort(current, 'status'))}
+                      onClick={() => setLocalitySort((current) => toggleLocalitySort(current as LocalitySortValue, 'status'))}
                       className="flex w-full cursor-pointer items-center justify-center gap-1 px-4 py-3 text-center leading-5 transition-colors hover:text-primary-foreground/75"
                     >
                       <span>Trạng thái hồ sơ</span>
@@ -2307,8 +2757,8 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {clusterSections.map((section) => {
-                  const isCollapsed = collapsedClusters.has(section.key);
+                {clusterSections.map((section, index) => {
+                  const isCollapsed = isClusterCollapsed(section.key, index);
                   return (
                     <Fragment key={section.key}>
                       {section.name ? (
@@ -2324,7 +2774,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
                             <button
                               type="button"
                               aria-expanded={!isCollapsed}
-                              onClick={() => toggleClusterCollapse(section.key)}
+                              onClick={() => toggleClusterCollapse(section.key, isCollapsed)}
                               className="flex min-h-11 w-full cursor-pointer items-center gap-2 px-4 py-2 text-left outline-none transition-colors focus-visible:bg-primary/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
                             >
                               <ChevronRight
@@ -2349,15 +2799,15 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           </div>
 
           <div className="space-y-4 px-4 py-4 sm:px-5 xl:hidden">
-            {sortedRows.length > 0 ? clusterSections.map((section) => {
-              const isCollapsed = collapsedClusters.has(section.key);
+            {sortedRows.length > 0 ? clusterSections.map((section, index) => {
+              const isCollapsed = isClusterCollapsed(section.key, index);
               return (
                 <div key={section.key} className="space-y-3">
                   {section.name ? (
                     <button
                       type="button"
                       aria-expanded={!isCollapsed}
-                      onClick={() => toggleClusterCollapse(section.key)}
+                      onClick={() => toggleClusterCollapse(section.key, isCollapsed)}
                       className={cn(
                         'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40',
                         isCollapsed
