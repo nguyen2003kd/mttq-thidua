@@ -1676,6 +1676,8 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const location = useLocation();
   const queryClient = useQueryClient();
   const userRole = useAuthStore((s) => s.user?.role);
+  const adminDetail = userRole === 'ADMIN' ? embeddedDetail : undefined;
+  const isAdminDetail = Boolean(adminDetail);
   const [searchParams] = useSearchParams();
   // ADMIN xem trang theo đúng vai trò của từng tab Duyệt: ?as=scorer|reviewer|specialist.
   // /thi-dua/cham-diem vốn là bàn làm việc người chấm → mặc định SCORER khi thiếu `as`.
@@ -2042,7 +2044,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   const [scoreOverrides, setScoreOverrides] = useState<Map<string, Partial<SpecialistCriteriaItem>>>(new Map());
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const hasUnsavedScores = scoreOverrides.size > 0;
-  const leaveGuard = embeddedDetail?.leaveGuard;
+  const leaveGuard = adminDetail?.leaveGuard;
   useEffect(() => {
     if (!leaveGuard || !hasUnsavedScores) return;
     leaveGuard.current = (leave) => {
@@ -3437,14 +3439,14 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
   };
 
   const point = (value: number | null | undefined) => value?.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—';
-  const criterionCode = (item: SpecialistCriteriaItem) => embeddedDetail
-    ? [embeddedDetail.groupNumber, displayGroup.items.indexOf(item) + 1].join('.')
+  const criterionCode = (item: SpecialistCriteriaItem) => adminDetail
+    ? [adminDetail.groupNumber, displayGroup.items.indexOf(item) + 1].join('.')
     : item.code;
   const keyword = criterionSearch.trim().toLocaleLowerCase('vi-VN');
-  const visibleCriteria = isEmbedded
+  const visibleCriteria = isAdminDetail
     ? sortedDetailItems.filter(item => (criterionCode(item) + ' ' + item.title).toLocaleLowerCase('vi-VN').includes(keyword))
     : [];
-  if (isEmbedded && !criterionSort) visibleCriteria.sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }));
+  if (isAdminDetail && !criterionSort) visibleCriteria.sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }));
   const submissionHistory = selectedSubmission && (
         <RevisionHistorySection
           submissionId={selectedSubmission.id}
@@ -3458,17 +3460,18 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           }))}
         />
       );
+  const DetailBody = isAdminDetail ? 'div' : Fragment;
   const groupBackPath = district ? withGroupPeriodFilter(`${basePath}/${district.localityId}`) : withGroupPeriodFilter(basePath);
   const requestLeaveDetail = () => {
-    if (embeddedDetail) {
-      if (leaveGuard?.current) leaveGuard.current(embeddedDetail.closeDialog);
-      else embeddedDetail.closeDialog();
+    if (adminDetail) {
+      if (leaveGuard?.current) leaveGuard.current(adminDetail.closeDialog);
+      else adminDetail.closeDialog();
     } else if (hasUnsavedScores) setLeaveConfirmOpen(true);
     else navigate(groupBackPath);
   };
 
   return (
-    <div className={isEmbedded ? 'flex min-h-0 flex-1 flex-col' : 'space-y-5 pb-6'}>
+    <div className={isAdminDetail ? 'flex min-h-0 flex-1 flex-col' : 'space-y-5 pb-6'}>
       {!isEmbedded && (
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -3486,10 +3489,10 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         </>
       )}
 
-      <div className={isEmbedded ? 'min-h-0 flex-1 overflow-y-auto px-4 pt-3 sm:px-5' : 'contents'}>
+      <DetailBody {...(isAdminDetail ? { className: 'min-h-0 flex-1 overflow-y-auto px-4 pt-3 sm:px-5' } : {})}>
       <section className="overflow-hidden rounded-lg border border-border bg-card" aria-label="Tóm tắt hồ sơ chấm điểm">
-        <div className={isEmbedded ? 'grid grid-cols-2 gap-px bg-border sm:grid-cols-4 [&>div]:px-3 [&>div]:py-2' : 'grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]'}>
-          {!isEmbedded && <div className="bg-card px-4 py-3.5 sm:col-span-2 xl:col-span-1">
+        <div className={isAdminDetail ? 'grid grid-cols-2 gap-px bg-border sm:grid-cols-4 [&>div]:px-3 [&>div]:py-2' : 'grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]'}>
+          {!isAdminDetail && <div className="bg-card px-4 py-3.5 sm:col-span-2 xl:col-span-1">
             <p className="text-xs font-medium text-muted-foreground">Địa phương</p>
             <p className="mt-1 truncate text-sm font-semibold text-foreground">{district.localityName}</p>
           </div>}
@@ -3503,13 +3506,13 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           </div>
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Điểm chuyên viên</p>
-            <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{isEmbedded ? point(specialistScore) : formatPoint(specialistScore)}<span className="text-sm font-normal text-muted-foreground"> / {isEmbedded ? point(maximumScore) : formatPoint(maximumScore)}</span></p>
+            <p className="mt-1 text-base font-semibold tabular-nums text-foreground">{isAdminDetail ? point(specialistScore) : formatPoint(specialistScore)}<span className={isAdminDetail ? 'text-sm font-normal text-muted-foreground' : 'text-sm font-normal text-success'}> / {isAdminDetail ? point(maximumScore) : formatPoint(maximumScore)}</span></p>
           </div>
           <div className="bg-card px-4 py-3.5">
             <p className="text-xs font-medium text-muted-foreground">Điểm thưởng</p>
             <p className="mt-1 text-base font-semibold tabular-nums text-foreground">
-              {isEmbedded ? point(periodBonusUsed) : periodBonusUsed == null ? '—' : formatPoint(periodBonusUsed)}
-              <span className="text-sm font-normal text-muted-foreground"> / {isEmbedded ? point(periodBonusLimit) : periodBonusLimit == null ? '—' : formatPoint(periodBonusLimit)}</span>
+              {isAdminDetail ? point(periodBonusUsed) : periodBonusUsed == null ? '—' : formatPoint(periodBonusUsed)}
+              <span className={isAdminDetail ? 'text-sm font-normal text-muted-foreground' : 'text-sm font-normal text-success'}> / {isAdminDetail ? point(periodBonusLimit) : periodBonusLimit == null ? '—' : formatPoint(periodBonusLimit)}</span>
             </p>
           </div>
         </div>
@@ -3534,7 +3537,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         </div>
       )}
 
-      {isEmbedded ? (
+      {isAdminDetail ? (
         <>
           <div className="z-20 flex flex-wrap items-center gap-2 border-b bg-card py-3 lg:sticky lg:top-0">
             <label className="relative min-w-40 flex-1 lg:max-w-72">
@@ -3976,7 +3979,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
       </div>
       )}
 
-      {isEmbedded ? (
+      {isAdminDetail ? (
         <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
           <DialogContent className="max-h-[80dvh] overflow-y-auto sm:max-w-3xl">
             <DialogHeader><DialogTitle>Lịch sử các lần nộp</DialogTitle><DialogDescription>{selectedGroup.groupName}</DialogDescription></DialogHeader>
@@ -3984,8 +3987,8 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
           </DialogContent>
         </Dialog>
       ) : submissionHistory}
-      </div>
-      {isEmbedded && (
+      </DetailBody>
+      {isAdminDetail && (
         <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground" role="status">
@@ -4011,7 +4014,7 @@ export default function SpecialistReviewPage({ basePath = '/chuyen-vien/duyet', 
         title="Đóng khi chưa lưu?"
         description="Điểm chấm đã thay đổi nhưng chưa được lưu nháp. Nếu đóng bây giờ, các thay đổi này sẽ mất."
         confirmLabel="Đóng không lưu"
-        onConfirm={() => { setLeaveConfirmOpen(false); if (isEmbedded) pendingLeave.current?.(); else navigate(groupBackPath); }}
+        onConfirm={() => { setLeaveConfirmOpen(false); if (isAdminDetail) pendingLeave.current?.(); else navigate(groupBackPath); }}
       />
 
       <SupplementaryDialog
