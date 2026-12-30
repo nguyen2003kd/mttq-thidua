@@ -137,7 +137,7 @@ function prepareQueries(periods: PeriodApi[] = []) {
 let queryClient: QueryClient;
 const unexpectedRequests: string[] = [];
 
-function signInAs(role: 'SPECIALIST' | 'REVIEWER') {
+function signInAs(role: 'SPECIALIST' | 'REVIEWER' | 'ADMIN' | 'COUNCIL' | 'COMMITTEE') {
   const id = 'summary-test-user';
   useAuthStore.getState().setStore({
     id,
@@ -253,7 +253,8 @@ describe('SpecialistScoreSummaryPage period filter', () => {
     vi.spyOn(resultPublicationApi, 'getCriteriaGroups').mockResolvedValue([]);
     renderPage(false, '/chuyen-vien/tong-hop-cham-diem?periodFilter=period-active');
 
-    await waitFor(() => expect(resultPublicationApi.getOverview).toHaveBeenCalledWith('period-active'));
+    await screen.findByRole('region', { name: 'Đề xuất điểm' });
+    expect(resultPublicationApi.getOverview).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'Công bố kết quả' }));
     const dialog = await screen.findByRole('dialog', { name: 'Xác nhận công bố kết quả' });
     const periodSelector = await within(dialog).findByRole('combobox');
@@ -274,17 +275,33 @@ describe('SpecialistScoreSummaryPage detail modal', () => {
     expect(screen.queryByRole('button', { name: 'Công bố kết quả' })).not.toBeInTheDocument();
     fireEvent.click(locality);
     fireEvent.click(await screen.findByRole('button', { name: /An ninh trật tự/ }));
-    expect(await screen.findByRole('dialog')).toHaveClass('h-[calc(100dvh-1rem)]', 'w-[calc(100vw-1rem)]');
-    expect(screen.getByRole('dialog')).toHaveClass('sm:h-[calc(100dvh-4rem)]', 'sm:w-[calc(100vw-4rem)]', 'rounded-[10px]');
+    expect(await screen.findByRole('dialog')).toHaveClass('h-[calc(100dvh-2rem)]', 'sm:max-w-[1880px]');
+    expect(screen.getByRole('button', { name: 'Tất cả nhóm tiêu chí' })).toBeInTheDocument();
     expect(await screen.findByTestId('embedded-specialist-review')).toHaveAttribute('data-locality-id', '26362');
     expect(screen.getByTestId('embedded-specialist-review')).toHaveAttribute('data-group-id', 'group-1');
     expect(screen.queryByRole('tab', { name: 'Đối chiếu điểm' })).not.toBeInTheDocument();
     expect(specialistApi.getSubmission).not.toHaveBeenCalled();
   });
 
-  it('does not offer review actions from a read-only summary route', async () => {
-    prepareQueries();
+  it('keeps the redesigned score summary and review dialog for ADMIN', async () => {
+    prepareQueries([makePeriod('period-active', 2025, 2026, 'Active')]);
+    signInAs('ADMIN');
+    renderPage();
+    expect(await screen.findByRole('region', { name: 'Phân bố xếp loại' })).toBeInTheDocument();
+    await waitFor(() => expect(resultPublicationApi.getOverview).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: /Phường Trảng Dài/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /An ninh trật tự/ }));
+    expect(await screen.findByRole('dialog')).toHaveClass('h-[calc(100dvh-1rem)]', 'w-[calc(100vw-1rem)]');
+    expect(screen.getByRole('dialog')).toHaveClass('sm:h-[calc(100dvh-4rem)]', 'sm:w-[calc(100vw-4rem)]', 'rounded-[10px]');
+    expect(await screen.findByTestId('embedded-specialist-review')).toBeInTheDocument();
+  });
+
+  it.each(['COUNCIL', 'COMMITTEE'] as const)('keeps the original read-only summary for %s', async (role) => {
+    prepareQueries([makePeriod('period-active', 2025, 2026, 'Active')]);
+    signInAs(role);
     renderPage(true);
+    expect(await screen.findByRole('region', { name: 'Đề xuất điểm' })).toBeInTheDocument();
+    expect(resultPublicationApi.getOverview).not.toHaveBeenCalled();
 
     const locality = await screen.findByRole('button', { name: /Phường Trảng Dài/ });
     expect(screen.queryByRole('button', { name: 'Công bố kết quả' })).not.toBeInTheDocument();

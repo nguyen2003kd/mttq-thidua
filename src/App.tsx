@@ -1,3 +1,4 @@
+import { pageByRole } from '@/features/admin/pageByRole';
 import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { dataQueryKey } from '@/api/mutator/query-keys';
 import { getGetApiV1AuthProfileQueryKey } from '@/api/endpoints/auth';
@@ -29,10 +30,16 @@ const LoginPage = lazy(() => import('@/features/auth/LoginPage'));
 const ChangePasswordPage = lazy(() => import('@/features/auth/ChangePasswordPage'));
 const ProfileCompletionPage = lazy(() => import('@/features/auth/ProfileCompletionPage'));
 const AccountPage = lazy(() => import('@/features/auth/AccountPage'));
-const CriteriaListPage = lazy(() => import('@/features/admin/pages/CriteriaListPage'));
+const CriteriaListPage = pageByRole(
+  () => import('@/features/admin/pages/CriteriaListPage'),
+  () => import('@/features/admin/specialist/CriteriaListPage'),
+);
 const CriteriaPeriodSelectionPage = lazy(() => import('@/features/admin/pages/CriteriaPeriodSelectionPage'));
 const CriteriaDetailPage = lazy(() => import('@/features/admin/pages/CriteriaDetailPage'));
-const CriteriaFormPage = lazy(() => import('@/features/admin/pages/CriteriaFormPage'));
+const CriteriaFormPage = pageByRole(
+  () => import('@/features/admin/pages/CriteriaFormPage'),
+  () => import('@/features/admin/specialist/CriteriaFormPage'),
+);
 const AdminDashboardPage = lazy(() => import('@/features/admin/pages/AdminDashboardPage'));
 const AdminManagementPage = lazy(() => import('@/features/admin/pages/AdminManagementPage'));
 const ScoreByCriteriaPage = lazy(() => import('@/features/cham-diem/pages/ScoreByCriteriaPage'));
@@ -55,7 +62,10 @@ const AuditLogPage = lazy(() => import('@/features/audit/AuditLogPage'));
 const NotFoundPage = lazy(() => import('@/features/NotFoundPage'));
 const SpecialistReviewPage = lazy(() => import('@/features/cham-diem/pages/SpecialistReviewPage'));
 const SpecialistScoreSummaryPage = lazy(() => import('@/features/cham-diem/pages/SpecialistScoreSummaryPage'));
-const CriteriaChildrenPage = lazy(() => import('@/features/admin/pages/CriteriaChildrenPage'));
+const CriteriaChildrenPage = pageByRole(
+  () => import('@/features/admin/pages/CriteriaChildrenPage'),
+  () => import('@/features/admin/specialist/CriteriaChildrenPage'),
+);
 const LocalityCriteriaPage = lazy(() => import('@/features/dia-phuong/pages/LocalityCriteriaPage'));
 const LocalityResultsPage = lazy(() => import('@/features/dia-phuong/pages/LocalityResultsPage'));
 

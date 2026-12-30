@@ -1,16 +1,29 @@
-import { lazy, Suspense } from 'react';
+import { pageByRole } from '../pageByRole';
+import { lazy, Suspense, type ComponentType } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Building2, CalendarRange, Gauge, Layers, MapPin, Users } from 'lucide-react';
 import { PageHeader, PageLoading } from '@/components/core';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuthStore } from '@/store/authStore';
 
-const UserManagementPage = lazy(() => import('./UserManagementPage'));
-const LocalityAccountsPage = lazy(() => import('./LocalityAccountsPage'));
-const DepartmentManagementPage = lazy(() => import('./DepartmentManagementPage'));
+const UserManagementPage = pageByRole(
+  () => import('./UserManagementPage'),
+  () => import('../specialist/UserManagementPage'),
+);
+const LocalityAccountsPage = pageByRole(
+  () => import('./LocalityAccountsPage'),
+  () => import('../specialist/LocalityAccountsPage'),
+);
+const DepartmentManagementPage = pageByRole(
+  () => import('./DepartmentManagementPage'),
+  () => import('../specialist/DepartmentManagementPage'),
+);
 const ClusterManagementPage = lazy(() => import('./ClusterManagementPage'));
 const PeriodManagementPage = lazy(() => import('./PeriodManagementPage'));
-const ScoringConfigManagementPage = lazy(() => import('./ScoringConfigManagementPage'));
+const ScoringConfigManagementPage = pageByRole(
+  () => import('./ScoringConfigManagementPage'),
+  () => import('../specialist/ScoringConfigManagementPage'),
+);
 
 const MANAGEMENT_TABS = [
   { value: 'tai-khoan', label: 'Tài khoản', icon: Users },
@@ -30,7 +43,7 @@ const MANAGEMENT_PAGES = {
   cum: ClusterManagementPage,
   ky: PeriodManagementPage,
   'cau-hinh-diem': ScoringConfigManagementPage,
-} satisfies Record<ManagementTab, typeof UserManagementPage>;
+} satisfies Record<ManagementTab, ComponentType<{ embedded?: boolean }>>;
 
 function isManagementTab(value: string | null): value is ManagementTab {
   return MANAGEMENT_TABS.some((tab) => tab.value === value);
