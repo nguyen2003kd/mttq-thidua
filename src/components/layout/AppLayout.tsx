@@ -1,5 +1,5 @@
 import { Suspense, useMemo, useState, type ReactNode, type ComponentType } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Trophy,
   Table,
@@ -14,7 +14,6 @@ import {
   Bell,
   Inbox,
   ChevronDown,
-  ChevronRight,
   CheckCheck,
   Clock,
   Menu,
@@ -24,9 +23,10 @@ import {
   Settings2,
   AlarmClock,
 } from 'lucide-react';
-import mttqvnLogo from '@/assets/mttqvn-logo.png';
 import { useAuthStore } from '@/store/authStore';
 import { AdminApprovalTabs } from '@/components/layout/AdminApprovalTabs';
+import { AdminSidebar } from './AdminSidebar';
+import { adminNotificationTriggerClassName, adminAccountTriggerClassName } from './adminHeaderControls';
 import { isApprovalTabPath } from '@/components/layout/approvalTabs';
 import { queryClient } from '@/api/mutator/query-client';
 import { useScoreStore } from '@/store/scoreStore';
@@ -56,25 +56,6 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 
-const ADMIN_SIDEBAR_BRAND = 'MTTQVN TP Đồng Nai';
-
-function AdminHomeLink({ onNavigate, compact }: { onNavigate?: () => void; compact?: boolean }) {
-  return (
-    <Link
-      to={ROUTES.ADMIN_CRITERIA_LIST}
-      onClick={onNavigate}
-      aria-label={`${ADMIN_SIDEBAR_BRAND} – Về Quản lý tiêu chí`}
-      className="group flex min-h-20 w-full shrink-0 items-center justify-center gap-2 px-3 py-4 text-left focus-visible:outline-2 focus-visible:-outline-offset-4 xl:flex-col xl:gap-3 xl:py-6 xl:text-center xl:[@media(max-height:600px)]:flex-row xl:[@media(max-height:600px)]:py-3"
-    >
-      <img src={mttqvnLogo} alt="" width={1101} height={706} className="h-auto w-11 shrink-0 motion-safe:transition-transform motion-safe:group-hover:scale-105 xl:w-20 xl:[@media(max-height:600px)]:w-11" />
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold leading-5 tracking-tight xl:text-base xl:[@media(max-height:600px)]:text-sm">{ADMIN_SIDEBAR_BRAND}</span>
-        <span className={compact ? 'mt-1 block text-xs leading-4 text-white/80' : 'mt-1 block text-xs leading-4 text-white/90'}>Phân hệ Quản lý Thi đua</span>
-      </span>
-    </Link>
-  );
-}
-
 interface NavItemDef {
   to: string;
   label: string;
@@ -91,55 +72,6 @@ function isAdminM2ListPath(pathname: string, search: string): boolean {
     && params.get('view') === 'score'
     && Boolean(params.get('groupPeriodFilter'))
     && !params.has('as');
-}
-
-function getAdminBreadcrumbs(pathname: string, search: string): string[] | null {
-  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
-
-  if (isAdminM2ListPath(normalizedPath, search)) return ['Thi đua', 'Duyệt', 'Danh sách địa phương'];
-
-  const adminRoot = '/thi-dua/admin';
-  if (normalizedPath !== adminRoot && !normalizedPath.startsWith(`${adminRoot}/`)) return null;
-
-  const breadcrumbs = ['Thi đua'];
-  const criteriaPath = ROUTES.ADMIN_CRITERIA_LIST;
-
-  if (normalizedPath === criteriaPath) return [...breadcrumbs, 'Quản lý tiêu chí'];
-  if (normalizedPath.startsWith(`${criteriaPath}/`)) {
-    const suffix = normalizedPath.slice(criteriaPath.length + 1);
-    if (/^[^/]+\/chi-tiet$/.test(suffix)) {
-      return [...breadcrumbs, 'Quản lý tiêu chí', 'Chi tiết bảng tiêu chí'];
-    }
-    if (/^[^/]+$/.test(suffix)) {
-      return [...breadcrumbs, 'Quản lý tiêu chí', suffix === 'new' ? 'Tạo bảng tiêu chí' : 'Sửa bảng tiêu chí'];
-    }
-  }
-
-  if (normalizedPath === ROUTES.ADMIN_DASHBOARD) return [...breadcrumbs, 'Tổng quan'];
-
-  const tabByRoute: Record<string, string> = {
-    [ROUTES.ADMIN_USERS]: 'tai-khoan',
-    [ROUTES.ADMIN_DEPARTMENTS]: 'ban',
-    [ROUTES.ADMIN_CLUSTERS]: 'cum',
-    [ROUTES.ADMIN_PERIODS]: 'ky',
-    [ROUTES.ADMIN_MANAGEMENT]: new URLSearchParams(search).get('tab') ?? 'tai-khoan',
-    [`${adminRoot}/cau-hinh-diem`]: 'cau-hinh-diem',
-    [`${adminRoot}/dia-phuong`]: 'dia-phuong',
-  };
-  const tabLabels: Record<string, string> = {
-    'tai-khoan': 'Tài khoản',
-    'dia-phuong': 'Địa phương',
-    ban: 'Ban',
-    cum: 'Cụm',
-    ky: 'Kỳ thi đua',
-    'cau-hinh-diem': 'Cấu hình điểm',
-  };
-  const tab = tabByRoute[normalizedPath];
-  if (normalizedPath === ROUTES.ADMIN_MANAGEMENT || tab) {
-    return [...breadcrumbs, 'Quản lý hệ thống', tabLabels[tab ?? ''] ? tabLabels[tab] : tabLabels['tai-khoan']];
-  }
-
-  return breadcrumbs;
 }
 
 function renderNotificationBody(body: string): ReactNode {
@@ -207,9 +139,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const criteriaTables = useScoreStore((s) => s.criteriaTables);
   const navigate = useNavigate();
   const location = useLocation();
-  const adminBreadcrumbs = getAdminBreadcrumbs(location.pathname, location.search);
   const isAdmin = user?.role === 'ADMIN';
-  const isAdminRoute = adminBreadcrumbs !== null && isAdmin;
   const isAdminM2ListRoute = isAdmin && isAdminM2ListPath(location.pathname, location.search);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -330,73 +260,199 @@ export function AppLayout({ children }: { children: ReactNode }) {
     }
   };
 
-  return (
-    <div className="flex h-dvh bg-background">
-      {/* Sidebar trái — chỉ cho role ADMIN */}
-      {isAdmin && (
-        <aside className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground xl:flex">
-          <div className={isAdminRoute ? 'shrink-0' : 'shrink-0 border-b border-white/20'}>
-            <AdminHomeLink compact={isAdminRoute} />
-          </div>
-          <nav
-            className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-5"
-            aria-label="Điều hướng quản trị"
-          >
-            {navItems.map((item) => {
-              const isActive =
-                location.pathname === item.to ||
-                location.pathname.startsWith(`${item.to}/`) ||
-                (item.to === ROUTES.DUYET_HOME && isApprovalTabPath(location.pathname));
-              return (
-                <button
-                  key={item.to}
-                  type="button"
-                  onClick={() => navigate(item.to)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`group flex h-11 w-full items-center gap-2 rounded-md pl-3 pr-2 text-left text-sm transition-colors focus-visible:outline-2 ${
-                    isActive ? 'bg-white font-semibold text-primary' : 'font-medium text-white hover:bg-white/10'
-                  }`}
-                >
-                  <item.icon className={`size-5 shrink-0 stroke-[1.75] ${isActive ? 'text-primary' : 'text-white/90'}`} />
-                  <span className="truncate motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5">{item.label}</span>
-                  {isActive && <ChevronRight className="ml-auto size-4 shrink-0" aria-hidden="true" />}
-                </button>
-              );
-            })}
-          </nav>
-          {user && !isAdminRoute && (
-            <div className="flex shrink-0 items-center gap-3 border-t border-white/20 px-5 py-4">
-              <span className="grid size-9 shrink-0 place-items-center rounded-full border border-white/20">
-                <UserRound className="size-5 stroke-[1.75]" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-white">{user.name}</p>
-                <p className="mt-1 text-xs leading-4 text-white/90">{ROLE_LABELS[user.role]}</p>
-              </div>
+  const accountControls = (
+    <>
+      <DropdownMenu onOpenChange={(open) => { if (open) void fetchFirstPage(); }}>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label={unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'}
+              className={isAdmin
+                ? adminNotificationTriggerClassName
+                : 'relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white transition-all hover:bg-white/15'}
+            >
+              <Bell className={isAdmin ? 'size-5 fill-current' : 'h-4 w-4'} />
+              {unreadCount > 0 && (
+                <span className={`absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive text-[10px] font-bold text-destructive-foreground ring-2 ring-primary ${isAdmin ? 'pl-1 pr-1.5 leading-none [font-variant-numeric:tabular-nums]' : 'px-1'}`}>
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+          }
+        />
+        <DropdownMenuContent align="end" sideOffset={6} className="w-[360px] overflow-hidden overflow-y-hidden rounded-xl p-0">
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">Thông báo</span>
+              {unreadCount > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive/10 px-1.5 text-[11px] font-bold text-destructive">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
             </div>
-          )}
-        </aside>
-      )}
-      <div className="flex min-w-0 flex-1 flex-col">
-      <header className={`flex shrink-0 items-center justify-between gap-3 bg-primary px-4 text-primary-foreground ${isAdminRoute ? 'h-16' : 'h-14 border-b border-primary'}`}>
-        <div className="flex min-w-0 items-center gap-3">
-          {isAdminRoute && adminBreadcrumbs ? (
-            <nav aria-label="Đường dẫn" className="flex min-w-0 items-center gap-2 text-sm">
-              {adminBreadcrumbs.map((label, index) => (
-                <span key={`${label}-${index}`} className="flex min-w-0 items-center gap-2">
-                  {index > 0 && <ChevronRight className="size-3.5 shrink-0 text-white/70" aria-hidden="true" />}
-                  <span className={index === adminBreadcrumbs.length - 1 ? 'truncate font-semibold text-white' : 'shrink-0 text-white/85'}>
-                    {label}
+            <div className="flex shrink-0 items-center gap-2">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  title="Đánh dấu đã đọc tất cả"
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-primary transition-colors duration-150 hover:bg-primary/10"
+                >
+                  <CheckCheck className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div
+            className="max-h-[min(24rem,60vh)] space-y-1 overflow-y-auto p-2"
+            onScroll={handleNotificationScroll}
+          >
+            {notifications.length === 0 && !loadingNotifications ? (
+              <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                  <Inbox className="h-5 w-5" />
+                </span>
+                <p className="text-sm font-medium text-foreground">Chưa có thông báo</p>
+                <p className="text-xs text-muted-foreground">Thông báo mới sẽ xuất hiện tại đây</p>
+              </div>
+            ) : (
+              <>
+                {notifications.map((n) => {
+                  const visual = getNotificationVisual(parseNotificationPayload(n.data)?.eventType);
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => handleNotificationClick(n.id, n.isRead, n.data)}
+                      className={`flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-3 text-left transition-colors duration-150 hover:bg-muted/70 ${
+                        n.isRead ? '' : 'bg-primary/[0.06]'
+                      }`}
+                    >
+                      <span
+                        className={`relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${visual.colorClass}`}
+                      >
+                        <visual.Icon className="h-4 w-4" />
+                        {!n.isRead && (
+                          <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-background bg-destructive" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-start gap-2">
+                          <span
+                            className={`min-w-0 flex-1 text-sm leading-5 ${
+                              n.isRead ? 'font-medium text-foreground/90' : 'font-semibold text-foreground'
+                            }`}
+                          >
+                            {n.title}
+                          </span>
+                          {!n.isRead && (
+                            <span className="mt-0.5 shrink-0 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
+                              Mới
+                            </span>
+                          )}
+                        </span>
+                        {n.body && (
+                          <>
+                            <span aria-hidden className="my-1.5 block h-px w-full bg-border" />
+                            <span className="line-clamp-3 block text-xs leading-5 text-muted-foreground">
+                              {renderNotificationBody(n.body)}
+                            </span>
+                          </>
+                        )}
+                        <span className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground/75">
+                          <Clock className="h-3 w-3" />
+                          {formatRelativeTime(n.createdAt)}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+                {loadingNotifications && (
+                  <p className="px-3 py-2.5 text-center text-xs text-muted-foreground">Đang tải…</p>
+                )}
+                {!loadingNotifications && !hasMoreNotifications && notifications.length > 0 && (
+                  <p className="px-3 py-2 text-center text-[11px] text-muted-foreground/75">— Đã hiển thị tất cả —</p>
+                )}
+              </>
+            )}
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {user && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label={isAdmin ? `Tài khoản của ${user.name}` : undefined}
+                className={isAdmin
+                  ? adminAccountTriggerClassName
+                  : 'flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-sm text-white transition-all hover:bg-white/15'}
+              >
+                {isAdmin && <UserRound className="size-4 shrink-0" aria-hidden="true" />}
+                <span className="hidden items-center gap-2 sm:flex">
+                  <span className="max-w-40 truncate text-[13px] font-medium">{user.name}</span>
+                  <span className="h-3.5 w-px shrink-0 bg-white/30" aria-hidden="true" />
+                  <span className="max-w-40 truncate text-xs text-white/85">
+                    {(wardCode && wardNameByCode.get(wardCode)) || ROLE_LABELS[user.role]}
                   </span>
                 </span>
-              ))}
-            </nav>
-          ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-white/90 transition-transform data-[popup-open]:rotate-180" />
+              </button>
+            }
+          />
+          <DropdownMenuContent align="end" sideOffset={6} className="w-64 p-1.5">
+            <div className="px-2 py-2.5">
+              <p className="truncate text-sm font-semibold">{user.name}</p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {(wardCode && wardNameByCode.get(wardCode)) || ROLE_LABELS[user.role]}
+              </p>
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => navigate(ROUTES.ACCOUNT)} className="rounded-lg px-2 py-2">
+              <UserRound className="h-4 w-4 text-muted-foreground" />
+              <span>Thông tin tài khoản</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigate(ROUTES.CHANGE_PASSWORD)} className="rounded-lg px-2 py-2">
+              <KeyRound className="h-4 w-4 text-muted-foreground" />
+              <span>Đổi mật khẩu</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={handleLogout} className="rounded-lg px-2 py-2">
+              <LogOut className="h-4 w-4" />
+              <span>Đăng xuất</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
+  );
+
+  return (
+    <div className={`flex h-dvh ${isAdmin ? 'bg-white' : 'bg-background'}`}>
+      {/* Sidebar trái — chỉ cho role ADMIN */}
+      {isAdmin && (
+        <AdminSidebar
+          items={navItems.map((item) => ({
+            ...item,
+            active:
+              location.pathname === item.to ||
+              location.pathname.startsWith(`${item.to}/`) ||
+              (item.to === ROUTES.DUYET_HOME && isApprovalTabPath(location.pathname)),
+          }))}
+          onNavigate={(to) => navigate(to)}
+        />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+      <header className={`flex shrink-0 items-center justify-between gap-3 h-14 px-4 ${isAdmin ? 'bg-white text-foreground' : 'border-b border-primary bg-primary text-primary-foreground'}`}>
+        <div className="flex min-w-0 items-center gap-3">
+          {!isAdmin && (
             <div className="flex shrink-0 items-center pl-1 pr-2">
               <span className="hidden lg:block font-semibold text-sm tracking-tight whitespace-nowrap">Mặt Trận Tổ Quốc</span>
             </div>
           )}
-          {!isAdminRoute && (
+          {!isAdmin && (
             <span className="hidden h-6 w-px bg-white/25 xl:block" aria-hidden="true" />
           )}
           {/* Navigation ngang — ẩn với ADMIN (dùng sidebar trái) */}
@@ -428,7 +484,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 render={
                   <button
                     type="button"
-                    className="flex size-9 cursor-pointer items-center justify-center rounded-[6px] border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent xl:hidden"
+                    className={isAdmin
+                      ? 'flex size-11 cursor-pointer items-center justify-center rounded-[6px] border border-primary/40 bg-white text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary xl:hidden'
+                      : 'flex size-9 cursor-pointer items-center justify-center rounded-[6px] border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent xl:hidden'}
                     aria-label="Mở menu điều hướng"
                   />
                 }
@@ -444,9 +502,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <SheetHeader className={isAdmin ? 'gap-0 border-b border-white/20 bg-primary p-0 text-left text-white [&_a]:pr-12' : 'border-b border-white/20 bg-primary px-5 py-5 text-left text-white'}>
                   {isAdmin ? (
                     <>
-                      <SheetTitle className="sr-only">{ADMIN_SIDEBAR_BRAND}</SheetTitle>
+                      <SheetTitle className="sr-only">Menu điều hướng</SheetTitle>
                       <SheetDescription className="sr-only">Phân hệ Quản lý Thi đua</SheetDescription>
-                      <AdminHomeLink onNavigate={() => setMobileNavOpen(false)} />
                     </>
                   ) : (
                     <>
@@ -482,7 +539,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     );
                   })}
                 </nav>
-                {user && !isAdminRoute && (
+                {user && !isAdmin && (
                   <div className="border-t border-border p-4">
                     <p className="truncate text-sm font-semibold text-foreground">{user.name}</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">{ROLE_LABELS[user.role]}</p>
@@ -490,168 +547,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 )}
               </SheetContent>
             </Sheet>
-            <DropdownMenu onOpenChange={(open) => { if (open) void fetchFirstPage(); }}>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={unreadCount > 0 ? `Thông báo, ${unreadCount} chưa đọc` : 'Thông báo'}
-                    className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white transition-all hover:bg-white/15"
-                  >
-                    <Bell className="h-4 w-4" />
-                    {unreadCount > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground ring-2 ring-primary">
-                        {unreadCount > 9 ? '9+' : unreadCount}
-                      </span>
-                    )}
-                  </button>
-                }
-              />
-              <DropdownMenuContent align="end" sideOffset={6} className="w-[360px] overflow-hidden overflow-y-hidden rounded-xl p-0">
-                <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="text-sm font-semibold text-foreground">Thông báo</span>
-                    {unreadCount > 0 && (
-                        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive/10 px-1.5 text-[11px] font-bold text-destructive">
-                        {unreadCount > 99 ? '99+' : unreadCount}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleMarkAllRead}
-                        title="Đánh dấu đã đọc tất cả"
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-primary transition-colors duration-150 hover:bg-primary/10"
-                      >
-                        <CheckCheck className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div
-                  className="max-h-[min(24rem,60vh)] space-y-1 overflow-y-auto p-2"
-                  onScroll={handleNotificationScroll}
-                >
-                  {notifications.length === 0 && !loadingNotifications ? (
-                    <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-                      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                        <Inbox className="h-5 w-5" />
-                      </span>
-                      <p className="text-sm font-medium text-foreground">Chưa có thông báo</p>
-                      <p className="text-xs text-muted-foreground">Thông báo mới sẽ xuất hiện tại đây</p>
-                    </div>
-                  ) : (
-                    <>
-                      {notifications.map((n) => {
-                        const visual = getNotificationVisual(parseNotificationPayload(n.data)?.eventType);
-                        return (
-                          <button
-                            key={n.id}
-                            type="button"
-                            onClick={() => handleNotificationClick(n.id, n.isRead, n.data)}
-                            className={`flex w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-3 text-left transition-colors duration-150 hover:bg-muted/70 ${
-                              n.isRead ? '' : 'bg-primary/[0.06]'
-                            }`}
-                          >
-                            <span
-                              className={`relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${visual.colorClass}`}
-                            >
-                              <visual.Icon className="h-4 w-4" />
-                              {!n.isRead && (
-                                <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-background bg-destructive" />
-                              )}
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-start gap-2">
-                                <span
-                                  className={`min-w-0 flex-1 text-sm leading-5 ${
-                                    n.isRead ? 'font-medium text-foreground/90' : 'font-semibold text-foreground'
-                                  }`}
-                                >
-                                  {n.title}
-                                </span>
-                                {!n.isRead && (
-                                  <span className="mt-0.5 shrink-0 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
-                                    Mới
-                                  </span>
-                                )}
-                              </span>
-                              {n.body && (
-                                <>
-                                  <span aria-hidden className="my-1.5 block h-px w-full bg-border" />
-                                  <span className="line-clamp-3 block text-xs leading-5 text-muted-foreground">
-                                    {renderNotificationBody(n.body)}
-                                  </span>
-                                </>
-                              )}
-                              <span className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground/75">
-                                <Clock className="h-3 w-3" />
-                                {formatRelativeTime(n.createdAt)}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                      {loadingNotifications && (
-                        <p className="px-3 py-2.5 text-center text-xs text-muted-foreground">Đang tải…</p>
-                      )}
-                      {!loadingNotifications && !hasMoreNotifications && notifications.length > 0 && (
-                        <p className="px-3 py-2 text-center text-[11px] text-muted-foreground/75">— Đã hiển thị tất cả —</p>
-                      )}
-                    </>
-                  )}
-                </div>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {user && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 text-sm text-white transition-all hover:bg-white/15"
-                    >
-                      <span className="hidden items-center gap-2 sm:flex">
-                        <span className="max-w-40 truncate text-[13px] font-medium">{user.name}</span>
-                        <span className="h-3.5 w-px shrink-0 bg-white/30" aria-hidden="true" />
-                        <span className="max-w-40 truncate text-xs text-white/85">
-                          {(wardCode && wardNameByCode.get(wardCode)) || ROLE_LABELS[user.role]}
-                        </span>
-                      </span>
-                      <ChevronDown className="h-3.5 w-3.5 text-white/90 transition-transform data-[popup-open]:rotate-180" />
-                    </button>
-                  }
-                />
-                <DropdownMenuContent align="end" sideOffset={6} className="w-64 p-1.5">
-                  <div className="px-2 py-2.5">
-                    <p className="truncate text-sm font-semibold">{user.name}</p>
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {(wardCode && wardNameByCode.get(wardCode)) || ROLE_LABELS[user.role]}
-                    </p>
-                  </div>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => navigate(ROUTES.ACCOUNT)} className="rounded-lg px-2 py-2">
-                    <UserRound className="h-4 w-4 text-muted-foreground" />
-                    <span>Thông tin tài khoản</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate(ROUTES.CHANGE_PASSWORD)} className="rounded-lg px-2 py-2">
-                    <KeyRound className="h-4 w-4 text-muted-foreground" />
-                    <span>Đổi mật khẩu</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onClick={handleLogout} className="rounded-lg px-2 py-2">
-                    <LogOut className="h-4 w-4" />
-                    <span>Đăng xuất</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+            {accountControls}
           </div>
         </header>
 
-        <main className={`min-h-0 flex-1 overflow-auto p-4 sm:p-6 ${isAdminRoute ? 'bg-[#F4F6F7]' : ''}`}>
+        <main className={`min-h-0 flex-1 overflow-auto p-4 sm:p-6 ${isAdmin ? 'bg-white' : ''}`}>
           {!isAdminM2ListRoute && <AdminApprovalTabs />}
           <Suspense fallback={<PageLoading overlay label="Đang tải trang…" />}>
             {children}
